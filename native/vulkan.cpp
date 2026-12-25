@@ -5035,7 +5035,7 @@ void VulkanBackend::SetViewportScissor(const State& s, uint32_t gw, bool pretran
         bound_.vp_x == s.viewport.x && bound_.vp_y == s.viewport.y &&
         bound_.vp_w == s.viewport.w && bound_.vp_h == s.viewport.h &&
         bound_.vp_sc_cnt == s.scissor_count &&
-        (!s.scissor_count || !std::memcmp(bound_.vp_sc, s.scissors, sizeof(bound_.vp_sc)))) {
+        (!s.scissor_count || !std::memcmp(bound_.vp_sc, s.scissors.data(), sizeof(bound_.vp_sc)))) {
         return;
     }
     uint32_t W = bound_rt_ ? bound_rt_->w : bound_ds_->w;
@@ -5066,7 +5066,7 @@ void VulkanBackend::SetViewportScissor(const State& s, uint32_t gw, bool pretran
     bound_.vp_w = s.viewport.w;
     bound_.vp_h = s.viewport.h;
     bound_.vp_sc_cnt = s.scissor_count;
-    if (s.scissor_count) std::memcpy(bound_.vp_sc, s.scissors, sizeof(bound_.vp_sc));
+    if (s.scissor_count) std::memcpy(bound_.vp_sc, s.scissors.data(), sizeof(bound_.vp_sc));
 }
 
 void VulkanBackend::SetBlendFactorStencilRef(const State& s, const PsoKey& k) {
