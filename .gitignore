@@ -1,0 +1,18 @@
+# Build outputs & local tooling
+.gradle/
+app/.cxx/
+app/build/
+build/
+out/
+local.properties
+third_party/
+ci-logs/
+
+# Game assets & binaries (NEVER commit to git)
+assets/
+*.iso
+*.xbe
+*.apk
+*.aab
+*.jks
+*.keystore

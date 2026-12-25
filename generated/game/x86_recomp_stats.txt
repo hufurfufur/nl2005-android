@@ -1,0 +1,28 @@
+functions 53077
+instructions 2013917
+unimplemented aaa 20
+unimplemented aam 2
+unimplemented aas 15
+unimplemented arpl 1
+unimplemented bound 42
+unimplemented daa 38
+unimplemented das 22
+unimplemented enter 6
+unimplemented femms 3
+unimplemented insb 50
+unimplemented insd 33
+unimplemented into 4
+unimplemented iretd 1
+unimplemented lds 3
+unimplemented les 16
+unimplemented lldt 1
+unimplemented outsb 5
+unimplemented outsd 3
+unimplemented paddw 1
+unimplemented pmulhuw 1
+unimplemented prefetch 1
+unimplemented psraw 1
+unimplemented psubw 2
+unimplemented pxor 3
+unimplemented salc 1
+unimplemented sldt 1

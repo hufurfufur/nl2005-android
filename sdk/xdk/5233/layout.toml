@@ -1,0 +1,56 @@
+# XDK 5233 library data layouts proven directly from F1 Career Challenge (PAL, default.xbe, D3D8LTCG 1.0.5233).
+[layout]
+# D3D8 CDevice (D3D_Device = 0x1DD6B0, D3D_pDevice = 0x1DF6F8, miniport at +0x17C8)
+CDevice_Push              = 0x0     # D3DDevice_SetRenderState_CullMode 0x1CDF37
+CDevice_PushThreshold     = 0x4     # D3DDevice_SetRenderState_CullMode 0x1CDF39
+CDevice_Flags             = 0x8     # Direct3D_CreateDevice 0x1D394F (0x1DD6B8 = +0x8), Swap 0x1D04DD
+CDevice_BaseVertex        = 0x1C    # D3DDevice_DrawIndexedVertices 0x1D201E
+CDevice_Time              = 0x2C    # D3D_BlockOnTime 0x1D3426, SetTexture 0x1D29C3, SetFence 0x1D3203
+CDevice_PixelShader       = 0x36C   # D3DDevice_SetPixelShader 0x1D1854, SetPixelShaderConstant 0x1D1A51
+CDevice_VertexShader      = 0x37C   # D3DDevice_SetVertexShader 0x1D155A, SelectVertexShader 0x1D0E45
+CDevice_IndexBuffer       = 0x388   # CDevice teardown 0x1D8CAB releases [ebx + 0x388]
+CDevice_RegisterBase      = 0x4F8   # CDevice_KickOff 0x1D370A reads [ecx + 0x4F8]
+CDevice_ZScale            = 0x510   # SetRenderTarget/ZScale 0x1CF312, CDevice::Init 0x1D8050
+CDevice_SuperSampleX      = 0x518   # Viewport/Clear scaling 0x1CEB50, 0x1CF53B, 0x1D08EA
+CDevice_SuperSampleY      = 0x51C   # Viewport/Clear scaling 0x1CEB72, 0x1CF533, 0x1D0920
+CDevice_BackBufferScale   = 0x528   # D3DDevice_SetRenderTarget 0x1CF01D (+0x528 X, +0x52C Y)
+CDevice_Transforms        = 0x810   # D3DDevice_SetTransform 0x1D245E copies 16 dwords to +0x810 + type * 64
+CDevice_Viewport          = 0xA90   # D3DDevice_SetViewport 0x1D265B..0x1D267F
+CDevice_ScreenSpaceOffset = 0xAA8   # 0x1CEB5E, 0x1D14B5, 0x1D7F66
+CDevice_Textures          = 0xB38   # D3DDevice_SetTexture 0x1D29B0 reads, 0x1D29E7 stores [stage]
+CDevice_Palettes          = 0xB48   # D3DDevice_SetPalette 0x1D2B9F reads, 0x1D2BD2 stores [stage]
+CDevice_RenderTarget      = 0x15B4  # D3DDevice_SetRenderTarget 0x1CF006, Clear 0x1D0673, SetViewport 0x1D256A
+CDevice_Depth             = 0x15B8  # D3DDevice_SetRenderState_ZEnable 0x1CE074, Clear 0x1D066B
+CDevice_BackBuffer        = 0x15C0  # D3DDevice_SetRenderTarget 0x1CF010, SetViewport 0x1D2570
+CDevice_FrontBuffer       = 0x15C4  # D3DDevice_SetRenderTarget 0x1CF032, GetDisplayMode 0x1D2335
+CDevice_AutoDepth         = 0x15CC  # CDevice init/reset 0x1D7E62, 0x1D9132
+CDevice_VBlankCallback    = 0x1958  # miniport (0x17C8) + 0x190
+CDevice_VBlankEvent       = 0x195C  # miniport (0x17C8) + 0x194 (proven at 0x1D034B)
+CDevice_DisplayFlags      = 0x197C  # miniport (0x17C8) + 0x1B4 (proven at 0x1D0317, 0x1D23BA)
+CDevice_VBlankCount       = 0x1988  # miniport (0x17C8) + 0x1C0 (proven at 0x1D03AB)
+CDevice_Field             = 0x1998  # miniport (0x17C8) + 0x1D0
+CDevice_GammaRamps        = 0x19A4  # miniport (0x17C8) + 0x1DC (proven at 0x1D3072)
+CDevice_GammaPending      = 0x1FA4  # miniport (0x17C8) + 0x7DC
+CDevice_OverlayVBlank     = 0x1FB0  # miniport (0x17C8) + 0x7E8
+CDevice_SwapCount         = 0x2018  # miniport (0x17C8) + 0x850; D3DDevice_Swap 0x1D050E increments it
+CDevice_Size              = 0x2040  # Direct3D_CreateDevice 0x1D399E clears 0x810 dwords (= 0x2040 bytes)
+
+# D3D8 globals
+DirtyFlags_Texture        = 0x4800  # D3DDevice_SetPixelShader 0x1D1862 ors 0x4800 into D3D_DirtyFlags (0x1DF700)
+TextureState_Stage        = 32      # D3DDevice_SetTextureStageStateNotInline 0x1CEA46: shl ecx, 5 ([stage * 32 + type])
+Stream_Size               = 12      # D3DDevice_SetStreamSource 0x1D0BBA: lea esi, [eax+2*eax]; shl esi, 2
+Stream_Stride             = 0x0     # D3DDevice_SetStreamSource 0x1D0C02 writes [esi + 0x1E06C8]
+Stream_Buffer             = 0x8     # D3DDevice_SetStreamSource 0x1D0C08 writes [esi + 0x1E06D0]
+PixelShader_Definition    = 0x8     # D3DDevice_SetPixelShaderConstant 0x1D1A57 reads [ecx + 0x8]
+
+# DSOUND (XDK 5233 standard, verified in DSOUND.asm)
+CDirectSoundStream_Vtable  = 0x0
+CDirectSoundStream_Vtable2 = 0x4
+EffectsImage_Skip0         = 0x804  # 0x1B4966: add eax, [ebx + 0x804]
+EffectsImage_Skip1         = 0x80C  # 0x1B4960: mov eax, [ebx + 0x80C]
+EffectsImage_Desc          = 0x818  # 0x1B496F: lea esi, [ebx + 4*eax + 0x818]
+
+# XAPI XPP device type record (proven in XGetDevices 0x1E2BC7)
+XPP_Current               = 0x0     # 0x1E2BD2: mov esi, [edx]
+XPP_Changed               = 0x4     # 0x1E2BD4: and [edx + 0x4], 0
+XPP_Previous              = 0x8     # 0x1E2BDA: mov [edx + 0x8], esi

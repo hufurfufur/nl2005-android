@@ -1,0 +1,146 @@
+name: Build NBA Live 2005 Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Free disk space
+        run: |
+          df -h
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/local/lib/android/sdk/ndk/*
+          sudo apt-get clean
+          df -h
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify 128 generated C++ partitions (zero game assets)
+        run: |
+          test -f generated/game/x86_func_mapping.cpp
+          test -f generated/game/image_symbols.h
+          PART_COUNT="$(ls -1 generated/game/x86_recomp.*.cpp | wc -l)"
+          echo "Generated partitions: $PART_COUNT"
+          test "$PART_COUNT" -eq 128
+          ls -lhS generated/game/*.cpp | head -n 5
+          if find . -maxdepth 4 \( -iname "*.iso" -o -iname "*.xbe" -o -iname "*.zip" \) | grep -q .; then
+            echo "ERROR: Forbidden game binary found in repository!" >&2
+            exit 1
+          fi
+
+      - name: Install ccache and prepare compiler cache dir
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ccache
+          mkdir -p "$HOME/.ccache"
+
+      - name: Restore ccache for 128 recompiled partitions
+        uses: actions/cache@v4
+        with:
+          path: /home/runner/.ccache
+          key: ccache-nl2005-arm64-v1-${{ hashFiles('CMakeLists.txt', 'sdk/xdk/5849/layout.toml', 'config/game.toml') }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-nl2005-arm64-v1-${{ hashFiles('CMakeLists.txt', 'sdk/xdk/5849/layout.toml', 'config/game.toml') }}-
+            ccache-nl2005-arm64-v1-
+            ccache-nl2005-arm64-
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Android SDK, NDK 30.0.16138531 and CMake 3.22.1
+        env:
+          ANDROID_HOME: /usr/local/lib/android/sdk
+        run: |
+          mkdir -p ci-logs
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager not found under $ANDROID_HOME/cmdline-tools" >&2
+            exit 1
+          fi
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.0.0" "cmake;3.22.1"
+          "$SDKMANAGER" --install "ndk;30.0.16138531" --channel=3
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+
+      - name: Build signed Release ARM64 APK (ccache + OOM-safe 3 parallel jobs)
+        env:
+          CMAKE_BUILD_PARALLEL_LEVEL: "3"
+          CCACHE_DIR: /home/runner/.ccache
+          CCACHE_MAXSIZE: "4G"
+          CCACHE_COMPRESS: "1"
+          CCACHE_COMPILERCHECK: "content"
+          CCACHE_NOHASHDIR: "1"
+          CCACHE_BASEDIR: "${{ github.workspace }}"
+          CCACHE_SLOPPINESS: "time_macros,pch_defines,include_file_mtime,file_stat_matches"
+        run: |
+          set -o pipefail
+          mkdir -p ci-logs
+          ccache -z || true
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --max-workers=3 2>&1 | tee ci-logs/gradle_build.log
+          echo "=== ccache stats ===" | tee -a ci-logs/ccache_stats.log
+          ccache -s 2>&1 | tee -a ci-logs/ccache_stats.log
+
+      - name: Ensure APK is signed and verify signature
+        run: |
+          set -o pipefail
+          mkdir -p ci-logs
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          APK_DIR="app/build/outputs/apk/release"
+          APK="$APK_DIR/app-release.apk"
+          if [ ! -f "$APK" ] && [ -f "$APK_DIR/app-release-unsigned.apk" ]; then
+            APK="$APK_DIR/app-release-unsigned.apk"
+          fi
+          if [ ! -f "$APK" ]; then
+            echo "No release APK found in $APK_DIR" | tee -a ci-logs/apk_sign.log
+            exit 1
+          fi
+          if ! "$APKSIGNER" verify --verbose "$APK" 2>&1 | tee ci-logs/apk_sign.log; then
+            echo "APK not signed; signing with release keystore..." | tee -a ci-logs/apk_sign.log
+            keytool -genkeypair -v \
+              -keystore /tmp/nl2005-release.jks \
+              -alias nl2005 \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass android -keypass android \
+              -dname "CN=NBA Live 2005 Android, OU=Dev, O=Personal, L=Local, S=Local, C=US"
+            "$APKSIGNER" sign \
+              --ks /tmp/nl2005-release.jks \
+              --ks-pass pass:android \
+              --key-pass pass:android \
+              --out "$APK_DIR/app-release.apk" \
+              "$APK"
+            rm -f /tmp/nl2005-release.jks
+            "$APKSIGNER" verify --verbose "$APK_DIR/app-release.apk" 2>&1 | tee ci-logs/apk_sign.log
+          fi
+          cp "$APK_DIR/app-release.apk" "$APK_DIR/NBALive05-Android-Boot1.apk"
+          ls -lh "$APK_DIR/NBALive05-Android-Boot1.apk"
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nl2005-build-logs
+          path: ci-logs/
+          if-no-files-found: ignore
+
+      - name: Upload signed APK
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nl2005-android-apk
+          path: app/build/outputs/apk/release/NBALive05-Android-Boot1.apk
+          if-no-files-found: error
