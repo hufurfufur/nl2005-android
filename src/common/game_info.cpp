@@ -37,7 +37,7 @@ void Ui(double fps) {
 
 namespace {
 void LoadControls(const void* table) { touch::LoadLayout(table); }
-void SaveControls(const void* table) { touch::SaveLayout(table); }
+void SaveControls(void* table) { touch::SaveLayout(table); }
 }  // namespace
 
 const app::GameInfo app::kGame = {
