@@ -1409,17 +1409,6 @@ KERNEL_EXPORT(343, XcPKGetKeyLen, 1) {
     return (bitlen >= 64 && bitlen <= 4096) ? (bitlen / 8u) : 0x100u;
 }
 
-// Debug print (cdecl varargs -> 0 stack args popped by callee)
-KERNEL_EXPORT(8, DbgPrint, 0) {
-    uint32_t fmt = R32(ctx.esp + 4);
-    if (fmt) {
-        std::string msg = ReadCString(fmt);
-        while (!msg.empty() && (msg.back() == '\n' || msg.back() == '\r')) msg.pop_back();
-        if (!msg.empty()) LOG_FIRST(32, "[DbgPrint] %s", msg.c_str());
-    }
-    return kSuccess;
-}
-
 // I/O completion port stubs (imported by XONLINE/XNET; safe offline behavior without busy spinning)
 KERNEL_EXPORT(191, NtCreateIoCompletion, 4) {
     if (!a[0]) return kInvalidParameter;
