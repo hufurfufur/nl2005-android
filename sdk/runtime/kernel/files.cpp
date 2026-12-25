@@ -10,7 +10,6 @@
 #include <memory>
 #include <thread>
 #include <unordered_map>
-#include <unordered_set>
 #ifndef _WIN32
 #include <unistd.h>
 #endif
@@ -598,35 +597,11 @@ Target Resolve(const std::string& xbox_path, uint32_t root_handle) {
     return {MatchCase(dev_root, parts).string()};
 }
 
-// Lightweight negative file-lookup cache for repeated missing ISO/HDD probes (e.g. Z:\ubi\*, D:\sgsm\*, D:\nba\*).
-// Invalidated on any HDD file/folder creation, rename, or delete so newly written saves are always visible.
-std::mutex g_neg_lock;
-std::unordered_set<std::string> g_neg_missing;
-
-bool IsKnownMissing(const std::string& name, uint32_t root) {
-    if (root != 0 || name.empty()) return false;
-    std::string key = Upper(Normalize(name));
-    std::lock_guard<std::mutex> lock(g_neg_lock);
-    return g_neg_missing.count(key) != 0;
-}
-
-void RememberMissing(const std::string& name, uint32_t root) {
-    if (root != 0 || name.empty()) return;
-    std::string key = Upper(Normalize(name));
-    std::lock_guard<std::mutex> lock(g_neg_lock);
-    if (g_neg_missing.size() < 4096) g_neg_missing.insert(std::move(key));
-}
-
-void InvalidateMissingCache() {
-    std::lock_guard<std::mutex> lock(g_neg_lock);
-    g_neg_missing.clear();
-}
-
 // the disc image is read only: nothing on it is created, replaced or written
-uint32_t OpenOnDisc(const Disc::Entry* e, const std::string& name, uint32_t root, uint32_t handle_out, uint32_t iosb,
+uint32_t OpenOnDisc(const Disc::Entry* e, const std::string& name, uint32_t handle_out, uint32_t iosb,
                     uint32_t disposition, uint32_t options) {
+    (void)name;
     if (!e && (disposition == 1 || disposition == 4)) {  // FILE_OPEN or FILE_OVERWRITE need an existing file
-        RememberMissing(name, root);
         IoStatus(iosb, kObjectNameNotFound, 5);
         return kObjectNameNotFound;
     }
@@ -671,12 +646,8 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
     (void)access;
     uint32_t root;
     std::string name = ObjectName(attrs, &root);
-    if (disposition == 1 && IsKnownMissing(name, root)) {
-        IoStatus(iosb, kObjectNameNotFound, 5);
-        return kObjectNameNotFound;
-    }
     Target t = Resolve(name, root);
-    if (t.disc) return OpenOnDisc(t.entry, name, root, handle_out, iosb, disposition, options);
+    if (t.disc) return OpenOnDisc(t.entry, name, handle_out, iosb, disposition, options);
     const std::string& host = t.host;
     if (host.empty()) {
         LOGW("NtCreateFile: no mapping for %s", name.c_str());
@@ -691,12 +662,10 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
     if (want_dir || is_dir) {
         if (!exists) {
             if (disposition == 1 || disposition == 4) {
-                RememberMissing(name, root);
                 IoStatus(iosb, kObjectNameNotFound, 5);
                 return kObjectNameNotFound;
             }
             fs::create_directories(host, ec);
-            InvalidateMissingCache();
             info = 2;
         } else if (disposition == 2) {
             IoStatus(iosb, kObjectNameCollision, 4);
@@ -725,7 +694,6 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
             break;
         case 1:  // open
             if (!exists) {
-                RememberMissing(name, root);
                 IoStatus(iosb, kObjectNameNotFound, 5);
                 return kObjectNameNotFound;
             }
@@ -777,7 +745,6 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
     f->AttachReadBuffer();
     f->delete_on_close = options & 0x1000;  // FILE_DELETE_ON_CLOSE
     f->async = !(options & 0x30) && !t.cached;  // hard disk async handles return STATUS_PENDING (Spider-Man 2 saves)
-    if (!exists && disposition != 1) InvalidateMissingCache();
     W32(handle_out, NewHandle(f));
     IoStatus(iosb, kSuccess, info);
     return kSuccess;
@@ -788,17 +755,12 @@ KERNEL_EXPORT(202, NtOpenFile, 6) {
     uint32_t handle_out = a[0], attrs = a[2], iosb = a[3], options = a[5];
     uint32_t root;
     std::string name = ObjectName(attrs, &root);
-    if (IsKnownMissing(name, root)) {
-        IoStatus(iosb, kObjectNameNotFound, 5);
-        return kObjectNameNotFound;
-    }
     Target t = Resolve(name, root);
-    if (t.disc) return OpenOnDisc(t.entry, name, root, handle_out, iosb, 1, options);
+    if (t.disc) return OpenOnDisc(t.entry, name, handle_out, iosb, 1, options);
     const std::string& host = t.host;
     std::error_code ec;
     const bool exists = t.cached ? t.exists : (!host.empty() && fs::exists(host, ec));
     if (host.empty() || !exists) {
-        RememberMissing(name, root);
         IoStatus(iosb, kObjectNameNotFound, 5);
         return host.empty() ? kObjectPathNotFound : kObjectNameNotFound;
     }
@@ -1101,14 +1063,11 @@ KERNEL_EXPORT(207, NtQueryDirectoryFile, 10) {
 }
 
 KERNEL_EXPORT(210, NtQueryFullAttributesFile, 2) {
-    uint32_t root = R32(a[0]);
     std::string name = ReadAnsiString(R32(a[0] + 4));
-    if (IsKnownMissing(name, root)) return kObjectNameNotFound;
-    Target t = Resolve(name, root);
+    Target t = Resolve(name, R32(a[0]));
     std::error_code ec;
     const bool ok = t.disc ? (t.entry != nullptr) : t.cached ? t.exists : (!t.host.empty() && fs::exists(t.host, ec));
     if (!ok) {
-        RememberMissing(name, root);
         return kObjectNameNotFound;
     }
     if (t.disc) FillNetworkInfo(a[1], *t.entry);
@@ -1121,7 +1080,6 @@ KERNEL_EXPORT(195, NtDeleteFile, 1) {
     std::string host = ResolvePath(ReadAnsiString(R32(a[0] + 4)), R32(a[0]));
     std::error_code ec;
     if (host.empty() || !fs::remove(host, ec)) return kObjectNameNotFound;
-    InvalidateMissingCache();
     return kSuccess;
 }
 

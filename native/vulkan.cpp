@@ -2794,6 +2794,7 @@ void VulkanBackend::ForgetState() {
 }
 
 void VulkanBackend::SetFullViewport(uint32_t w, uint32_t h) {
+    bound_.vp_cache_valid = false;
     SetViewport(0, 0, float(w), float(h));
     SetScissor({0, 0, int32_t(w), int32_t(h)});
 }
