@@ -332,7 +332,6 @@ void WriteDefaultSettings(const std::filesystem::path& path) {
          "aspect = 1\n"
          "sharpness = 35\n"
          "vsync = true\n"
-         "court_reflection = true\n"
          "anisotropic_filtering = 0\n";
 }
 

@@ -14,12 +14,12 @@ import android.widget.TextView;
 
 import java.util.Locale;
 
+// Clean NBA Live 2005 in-game Settings dialog (only working, basketball-relevant options).
 class SettingsDialog extends Dialog {
 
     static final int RESOLUTION = 0, ANTI_ALIAS = 1, ANISO = 2, VSYNC = 3, FRAME_SKIP = 4, ASPECT = 5, FPS = 6,
-            HDR = 7, HDR_AVAILABLE = 8, OPACITY = 9, OUT_W = 10, OUT_H = 11, CAMERA = 12, CAMERA_MODE = 13,
-            FRAME_RATE = 14, SCHEME = 15, EXTRA_CONTROLS = 16, SWIPE_MS = 17, SHARPNESS = 18, COURT_REFLECTION = 19,
-            COUNT = 20;
+            HDR = 7, HDR_AVAILABLE = 8, OPACITY = 9, OUT_W = 10, OUT_H = 11, FRAME_RATE = 12, SHARPNESS = 13,
+            COUNT = 14;
 
     private static final int BG = Theme.BG, TITLE = Theme.TITLE, TEXT = Theme.TEXT,
             DIM = Theme.DIM, FRAME = Theme.FRAME, BUTTON = Theme.BUTTON, BUTTON_ON = Theme.BUTTON_ON;
@@ -28,7 +28,7 @@ class SettingsDialog extends Dialog {
     private static final String[] kAniso = {"VARSAYILAN", "2X", "4X", "8X", "16X"};
     private static final int[] kAnisoValues = {0, 2, 4, 8, 16};
     private static final String[] kAspect = {"4:3 ORİJİNAL", "16:9 GENİŞ", "ESNET", "DOLDUR"};
-    private static final String[] kFrameRate = {"30 FPS", "60 FPS (VARSAYILAN)"};
+    private static final String[] kFrameRate = {"30 FPS", "60 FPS"};
 
     private final Nl2005Activity activity;
     private final int[] v = new int[COUNT];
@@ -40,7 +40,7 @@ class SettingsDialog extends Dialog {
     private ScrollView scroll;
 
     private TextView antiAliasText, anisoText, aspectText, frameRateText;
-    private TextView vsync, frameSkip, fps, hdr, courtReflection;
+    private TextView vsync, frameSkip, fps, hdr;
 
     SettingsDialog(Nl2005Activity activity) {
         super(activity);
@@ -123,17 +123,16 @@ class SettingsDialog extends Dialog {
         lp.dimAmount = 0.65f;
         lp.gravity = Gravity.CENTER;
         int screenW = getContext().getResources().getDisplayMetrics().widthPixels;
-        lp.width = Math.min((int) (screenW * 0.64f), dp(680));
+        lp.width = Math.min((int) (screenW * 0.62f), dp(640));
         lp.height = WindowManager.LayoutParams.WRAP_CONTENT;
         window.setAttributes(lp);
     }
 
     private void graphics(LinearLayout box) {
         slider(box, "ÇÖZÜNÜRLÜK ÖLÇEĞİ", RESOLUTION, 50, 125, 1);
-        slider(box, "FSR / RCAS KESKİNLİK", SHARPNESS, 0, 100, 5);
+        slider(box, "KESKİNLİK (FSR)", SHARPNESS, 0, 100, 5);
         antiAliasText = stepper(box, "KENAR YUMUŞATMA", kAntiAlias, ANTI_ALIAS);
         anisoText = stepper(box, "ANİZOTROPİK FİLTRE", kAniso, ANISO);
-        courtReflection = toggle(box, "PARKE YANSIMASI", COURT_REFLECTION);
     }
 
     private void performance(LinearLayout box) {
@@ -151,7 +150,7 @@ class SettingsDialog extends Dialog {
     private void controls(LinearLayout box) {
         slider(box, "BUTON SAYDAMLIĞI", OPACITY, 20, 100, 1);
 
-        TextView hint = text("Sol Analog: Hareket • A: Pas/Değiş • X: Şut/Top Çal • Y: Blok/Zıplama • B: Post/Alley-Oop • RT: Turbo/Depar • LT: Freestyle • MOLA: Back", 11.5f, DIM);
+        TextView hint = text("B: Şut (basılı tutup tepede bırak) • X: Smaç / Top Çal • A: Pas / Değiş • Y: Blok / Ribaund • ÇALIM: Freestyle (Sağ Analog) • RT: Turbo • LT: Post", 11.5f, DIM);
         hint.setPadding(0, dp(6), 0, dp(6));
         box.addView(hint);
 
@@ -200,9 +199,9 @@ class SettingsDialog extends Dialog {
         if (key == RESOLUTION) {
             int realH = Math.round(v[OUT_H] * value / 100f);
             bars[key].setText(String.format(Locale.US, "%dp (%d%%)", realH, value));
-        } else if (key == SHARPNESS)
+        } else {
             bars[key].setText(String.format(Locale.US, "%d%%", value));
-        else bars[key].setText(String.format(Locale.US, "%d%%", value));
+        }
     }
 
     private TextView stepper(LinearLayout box, String label, String[] names, int key) {
@@ -318,7 +317,6 @@ class SettingsDialog extends Dialog {
         frameRateText.setText(kFrameRate[index(FRAME_RATE, kFrameRate.length)]);
         aspectText.setText(kAspect[index(ASPECT, kAspect.length)]);
         setSwitch(vsync, v[VSYNC] != 0);
-        setSwitch(courtReflection, v[COURT_REFLECTION] != 0);
         setSwitch(frameSkip, v[FRAME_SKIP] != 0);
         setSwitch(fps, v[FPS] != 0);
         setSwitch(hdr, v[HDR] != 0);

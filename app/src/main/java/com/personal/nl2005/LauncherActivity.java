@@ -23,6 +23,8 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
@@ -41,37 +43,32 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.IntConsumer;
 
-// Sleek Hardwood-Orange & Arena-Dark pre-game launcher for NBA Live 2005 (2004, Original Xbox).
+// Clean 2005 Xbox Sports Launcher for NBA Live 2005 with full-bleed arena backdrop,
+// dark translucent glass cards, thin silver borders, and subtle hardwood-orange accents.
 public class LauncherActivity extends Activity {
     static final String SHARED = "NL2005";
 
     private static final int NOT_FOUND = 0, EXTRACTED = 1, ISO = 2, WRONG_RELEASE = 3;
     private static final int RENDER = 0, FRAME_RATE = 1, ASPECT = 2, VSYNC = 3, ANTI_ALIAS = 4, COUNT = 5;
 
-    private static final String[] kFrameRate = {"30 FPS", "60 FPS (Varsayılan)"};
-    private static final String[] kAspect = {"4:3 Orijinal", "16:9 Geniş", "Esnet", "Doldur"};
-    private static final String[] kAntiAlias = {"Kapalı", "SMAA", "MSAA 2x", "MSAA 4x"};
+    private static final String[] kFrameRate = {"30 FPS", "60 FPS"};
+    private static final String[] kAspect = {"4:3", "16:9", "Esnet", "Doldur"};
+    private static final String[] kAntiAlias = {"Kapalı", "SMAA", "2x", "4x"};
 
-    // Hardwood-Orange & Arena-Dark palette
-    private static final int BG_TOP = 0xFF090D18;
-    private static final int BG_MID = 0xFF10172A;
-    private static final int BG_BOT = 0xFF0A0F1D;
-    private static final int CARD_BG = 0xFF121B30;
-    private static final int CARD_BORDER = 0xFF283758;
-    private static final int PILL_BG = 0xFF182440;
-    private static final int PILL_BORDER = 0xFF334770;
-    private static final int CRIMSON = 0xFFEA5B0C;
-    private static final int CRIMSON_DARK = 0xFF9C3800;
-    private static final int WEB_BLUE = 0xFF38BDF8;
-    private static final int SILVER = 0xFFE6EEFF;
-    private static final int TEXT = 0xFFF5F8FF;
-    private static final int SUB = 0xFF96A7CE;
-    private static final int OK_GREEN = 0xFF28DF86;
+    // 2005 Xbox Sports translucent obsidian + silver + hardwood orange palette
+    private static final int CARD_BG = 0xC80B101A;
+    private static final int CARD_BORDER = 0x45C8D4E6;
+    private static final int PILL_BG = 0xB8141C2B;
+    private static final int PILL_BORDER = 0x3AC8D4E6;
+    private static final int ACCENT = 0xFFEA5B0C;
+    private static final int ACCENT_DARK = 0xFF9C3A06;
+    private static final int SILVER = 0xFFD4DFEE;
+    private static final int TEXT = 0xFFF5F8FC;
+    private static final int SUB = 0xFFB0BDD0;
+    private static final int OK_GREEN = 0xFF39D98A;
     private static final int WARN = 0xFFF5BF20;
     private static final int BAD = 0xFFE84C54;
-    private static final int BAR_BG = 0xFF060A16;
-    private static final int RAD = 14;
-    private static final int PILL_RAD = 10;
+    private static final int BAR_BG = 0xDC080C14;
 
     private static final boolean ALL_FILES_ACCESS = Build.VERSION.SDK_INT >= 30;
     private static final int STORAGE_REQUEST = 0x4457;
@@ -95,7 +92,6 @@ public class LauncherActivity extends Activity {
 
     private final int[] cur = new int[COUNT];
     private boolean loading;
-    private boolean storageAsked;
 
     private TextView badge, statusTitle, statusDetail;
     private LinearLayout statusCard, setupCard, optionsCard;
@@ -135,11 +131,28 @@ public class LauncherActivity extends Activity {
     }
 
     private View buildUi() {
+        FrameLayout root = new FrameLayout(this);
+
+        // Full-bleed arena backdrop (res/drawable-nodpi/menu_bg.jpg)
+        ImageView bg = new ImageView(this);
+        bg.setImageResource(R.drawable.menu_bg);
+        bg.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        root.addView(bg, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // Clean vertical scrim so the arena court stays visible while text remains razor-sharp
+        View scrim = new View(this);
+        GradientDrawable scrimGd = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[] {0xB0070B12, 0x7A090E18, 0xCC070B12, 0xEE06090F});
+        scrim.setBackground(scrimGd);
+        root.addView(scrim, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
         LinearLayout screen = new LinearLayout(this);
         screen.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable bgGrad = new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM, new int[] {BG_TOP, BG_MID, BG_BOT});
-        screen.setBackground(bgGrad);
+        root.addView(screen, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
@@ -148,20 +161,20 @@ public class LauncherActivity extends Activity {
 
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(18), dp(22), dp(18), dp(18));
+        content.setPadding(dp(18), dp(28), dp(18), dp(18));
         scroll.addView(content);
 
-        content.addView(heroBanner());
-        content.addView(gap(dp(16)));
+        content.addView(header());
+        content.addView(gap(dp(18)));
 
         statusCard = card();
         buildStatus(statusCard);
         content.addView(statusCard);
-        content.addView(gap(dp(14)));
+        content.addView(gap(dp(12)));
 
         setupCard = card();
         content.addView(setupCard);
-        content.addView(gap(dp(14)));
+        content.addView(gap(dp(12)));
 
         optionsCard = card();
         buildOptions(optionsCard);
@@ -177,95 +190,78 @@ public class LauncherActivity extends Activity {
         bar.setPadding(dp(18), dp(12), dp(18), dp(16));
 
         play = new TextView(this);
-        play.setText("SAHAYA ÇIK");
-        play.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        play.setText("OYNA");
+        play.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f);
         play.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
-        play.setLetterSpacing(0.14f);
+        play.setLetterSpacing(0.18f);
         play.setTextColor(TEXT);
         play.setGravity(Gravity.CENTER);
-        play.setPadding(0, dp(15), 0, dp(15));
+        play.setPadding(0, dp(14), 0, dp(14));
         play.setBackground(ripple(heroButtonBg(), 0x44FFFFFF));
         play.setOnClickListener(x -> startGame());
         bar.addView(play, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
         screen.addView(bar);
 
-        return screen;
+        return root;
     }
 
-    private View heroBanner() {
-        LinearLayout banner = new LinearLayout(this);
-        banner.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable gd = new GradientDrawable(
-                GradientDrawable.Orientation.TL_BR, new int[] {0xFF4A1D06, 0xFF15203C, 0xFF0A1020});
-        gd.setCornerRadius(dp(18));
-        gd.setStroke(dp(1), 0xFF7A3814);
-        banner.setBackground(gd);
-        banner.setPadding(dp(20), dp(18), dp(20), dp(18));
-
-        TextView tag = label("EA SPORTS • ORIGINAL XBOX • XDK 5849", 10, SILVER);
-        tag.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
-        tag.setLetterSpacing(0.14f);
-        GradientDrawable tagBg = new GradientDrawable();
-        tagBg.setColor(0x38EA5B0C);
-        tagBg.setCornerRadius(dp(6));
-        tagBg.setStroke(dp(1), 0x99EA5B0C);
-        tag.setBackground(tagBg);
-        tag.setPadding(dp(9), dp(4), dp(9), dp(4));
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tlp.bottomMargin = dp(10);
-        banner.addView(tag, tlp);
+    private View header() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(4), dp(8), dp(4), dp(4));
 
         LinearLayout titleRow = new LinearLayout(this);
         titleRow.setOrientation(LinearLayout.HORIZONTAL);
-        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        titleRow.setGravity(Gravity.BOTTOM);
 
-        TextView sm = label("NBA LIVE ", 28, CRIMSON);
-        sm.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD_ITALIC));
-        TextView two = label("2005", 32, TEXT);
-        two.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD_ITALIC));
-        titleRow.addView(sm);
-        titleRow.addView(two);
-        banner.addView(titleRow);
+        TextView t1 = label("NBA LIVE ", 30, TEXT);
+        t1.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD_ITALIC));
+        t1.setShadowLayer(8f, 0f, 2f, 0xCC000000);
+        TextView t2 = label("2005", 32, ACCENT);
+        t2.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD_ITALIC));
+        t2.setShadowLayer(8f, 0f, 2f, 0xCC000000);
+        titleRow.addView(t1);
+        titleRow.addView(t2);
+        box.addView(titleRow);
 
         View stripe = new View(this);
         GradientDrawable stripeGd = new GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT, new int[] {CRIMSON, WEB_BLUE, Color.TRANSPARENT});
+                GradientDrawable.Orientation.LEFT_RIGHT, new int[] {ACCENT, SILVER, Color.TRANSPARENT});
         stripeGd.setCornerRadius(dp(2));
         stripe.setBackground(stripeGd);
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(dp(165), dp(3));
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(dp(180), dp(2.5f));
         slp.topMargin = dp(6);
-        slp.bottomMargin = dp(8);
-        banner.addView(stripe, slp);
+        slp.bottomMargin = dp(6);
+        box.addView(stripe, slp);
 
-        TextView sub = label("Android Statik Derleme  •  Mali-G52 Vulkan  •  720p 60 FPS", 12, SUB);
-        banner.addView(sub);
-        return banner;
+        TextView sub = label("XBOX EDITION", 11, SILVER);
+        sub.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
+        sub.setLetterSpacing(0.22f);
+        sub.setShadowLayer(4f, 0f, 1f, 0xCC000000);
+        box.addView(sub);
+        return box;
     }
 
     private void buildStatus(LinearLayout card) {
-        card.addView(sectionTitle("OYUN DURUMU"));
-
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
 
         badge = new TextView(this);
         badge.setGravity(Gravity.CENTER);
-        badge.setTextColor(0xFF070B1A);
+        badge.setTextColor(0xFF070B12);
         badge.setTypeface(Typeface.DEFAULT_BOLD);
-        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(dp(36), dp(36));
-        bl.setMarginEnd(dp(14));
+        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(dp(32), dp(32));
+        bl.setMarginEnd(dp(12));
         row.addView(badge, bl);
 
         LinearLayout texts = new LinearLayout(this);
         texts.setOrientation(LinearLayout.VERTICAL);
-        statusTitle = label("", 15.5f, TEXT);
+        statusTitle = label("", 14.5f, TEXT);
         statusTitle.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
-        statusDetail = label("", 12.5f, SUB);
-        statusDetail.setLineSpacing(dp(2), 1f);
+        statusDetail = label("", 12f, SUB);
         texts.addView(statusTitle);
         texts.addView(statusDetail);
         row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -274,8 +270,8 @@ public class LauncherActivity extends Activity {
 
     private void setStatus(int color, String glyph, String title, String detail) {
         badge.setText(glyph);
-        badge.setTextColor(color == BAD ? TEXT : 0xFF070B1A);
-        badge.setBackground(round(color, dp(18)));
+        badge.setTextColor(color == BAD ? TEXT : 0xFF070B12);
+        badge.setBackground(round(color, dp(16)));
         statusTitle.setText(title);
         statusDetail.setText(detail);
         statusDetail.setVisibility(detail == null || detail.isEmpty() ? View.GONE : View.VISIBLE);
@@ -285,7 +281,7 @@ public class LauncherActivity extends Activity {
         setupCard.removeAllViews();
         setupCard.setVisibility(View.GONE);
         if (!nativeReady) {
-            setStatus(BAD, "✕", "Başlatma hatası", "Oyun kütüphanesi yüklenemedi. APK'yı yeniden kur.");
+            setStatus(BAD, "✕", "Başlatma hatası", "Oyun kütüphanesi yüklenemedi.");
             enablePlay(false);
             optionsCard.setVisibility(View.GONE);
             return;
@@ -293,14 +289,13 @@ public class LauncherActivity extends Activity {
         optionsCard.setVisibility(View.VISIBLE);
         if (!hasStorageAccess()) {
             setStatus(WARN, "!", "Depolama izni gerekiyor", ALL_FILES_ACCESS
-                    ? "NBA Live 2005 ISO dosyasını okumak için tüm dosyalara erişim iznini açıp geri dön."
-                    : "NBA Live 2005 ISO dosyasını okumak için depolama izni gerekiyor.");
+                    ? "ISO dosyasını okumak için tüm dosyalara erişim iznini aç."
+                    : "ISO dosyasını okumak için depolama izni gerekiyor.");
             setupAccess();
             enablePlay(false);
             loadOptions();
             return;
         }
-        new File(Environment.getExternalStorageDirectory(), SHARED + "/game").mkdirs();
         new File(Environment.getExternalStorageDirectory(), SHARED + "/cache").mkdirs();
         new File(Environment.getExternalStorageDirectory(), SHARED + "/hdd").mkdirs();
         int probe = nativeProbeGame(filesDir());
@@ -308,19 +303,16 @@ public class LauncherActivity extends Activity {
         switch (probe) {
             case EXTRACTED:
             case ISO:
-                setStatus(OK_GREEN, "✓", "Maça hazır",
-                        probe == ISO ? "XISO disk kalıbı doğrulandı (" + shortPath(path) + ")." : "Oyun dosyaları doğrulandı (/NL2005/game).");
+                setStatus(OK_GREEN, "✓", "Hazır", shortPath(path));
                 enablePlay(true);
                 break;
             case WRONG_RELEASE:
-                setStatus(BAD, "✕", "Farklı oyun sürümü",
-                        shortPath(path) + " içindeki default.xbe NBA Live 2005 (USA) ile uyuşmuyor.");
+                setStatus(BAD, "✕", "Farklı sürüm", shortPath(path) + " NBA Live 2005 (USA) ile uyuşmuyor.");
                 setupFindGame();
                 enablePlay(false);
                 break;
             default:
-                setStatus(WARN, "!", "Oyun dosyası bulunamadı",
-                        "NBA Live 2005 (USA) .iso dosyasını şu dizine yerleştir:");
+                setStatus(WARN, "!", "ISO bulunamadı", "/NL2005/ klasörüne NBA Live 2005 (USA) .iso koyun.");
                 setupFindGame();
                 enablePlay(false);
                 break;
@@ -335,20 +327,18 @@ public class LauncherActivity extends Activity {
 
     private void setupAccess() {
         setupCard.setVisibility(View.VISIBLE);
-        setupCard.addView(sectionTitle("KURULUM"));
-        setupCard.addView(filled("Depolama izni ver", this::openAccessSettings));
+        setupCard.addView(filled("Depolama İzni Ver", this::openAccessSettings));
     }
 
     private void setupFindGame() {
         setupCard.setVisibility(View.VISIBLE);
-        setupCard.addView(sectionTitle("KURULUM"));
-        TextView p = label("/storage/emulated/0/" + SHARED, 13, SILVER);
+        TextView p = label("/storage/emulated/0/" + SHARED, 12.5f, SILVER);
         p.setTypeface(Typeface.MONOSPACE);
-        p.setBackground(roundStroke(PILL_BG, PILL_BORDER, dp(PILL_RAD)));
-        p.setPadding(dp(12), dp(10), dp(12), dp(10));
+        p.setBackground(roundStroke(PILL_BG, PILL_BORDER, dp(8)));
+        p.setPadding(dp(12), dp(9), dp(12), dp(9));
         LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
-        pl.bottomMargin = dp(12);
+        pl.bottomMargin = dp(10);
         setupCard.addView(p, pl);
 
         progressRow = new LinearLayout(this);
@@ -357,7 +347,7 @@ public class LauncherActivity extends Activity {
         progressText = label("", 12, SUB);
         progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progressBar.setMax(1000);
-        progressBar.setProgressTintList(ColorStateList.valueOf(CRIMSON));
+        progressBar.setProgressTintList(ColorStateList.valueOf(ACCENT));
         progressRow.addView(progressText);
         LinearLayout.LayoutParams pbl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(8));
         pbl.topMargin = dp(6);
@@ -369,8 +359,8 @@ public class LauncherActivity extends Activity {
         LinearLayout.LayoutParams a = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         a.setMarginEnd(dp(8));
         LinearLayout.LayoutParams b = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        row.addView(filled("ISO seç", this::pickIso), a);
-        row.addView(outlined("Yeniden tara", this::refresh), b);
+        row.addView(filled("ISO Seç", this::pickIso), a);
+        row.addView(outlined("Yeniden Tara", this::refresh), b);
         setupCard.addView(row);
     }
 
@@ -391,23 +381,23 @@ public class LauncherActivity extends Activity {
     }
 
     private void buildOptions(LinearLayout card) {
-        card.addView(sectionTitle("GRAFİK VE PERFORMANS"));
+        card.addView(sectionTitle("HIZLI AYARLAR"));
 
         LinearLayout resHead = new LinearLayout(this);
         resHead.setOrientation(LinearLayout.HORIZONTAL);
         resHead.setGravity(Gravity.CENTER_VERTICAL);
-        resHead.setPadding(0, dp(4), 0, dp(4));
-        resHead.addView(label("Çözünürlük Ölçeği", 13, SUB),
+        resHead.setPadding(0, dp(2), 0, dp(4));
+        resHead.addView(label("Çözünürlük", 13, SUB),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        resValue = label(formatRes(pctForHeight(720)), 14, CRIMSON);
+        resValue = label(formatRes(pctForHeight(720)), 13.5f, ACCENT);
         resValue.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
         resHead.addView(resValue);
         card.addView(resHead);
 
         resSeek = new SeekBar(this);
         resSeek.setMax(125 - 50);
-        resSeek.setProgressTintList(ColorStateList.valueOf(CRIMSON));
-        resSeek.setProgressBackgroundTintList(ColorStateList.valueOf(0xFF23325E));
+        resSeek.setProgressTintList(ColorStateList.valueOf(ACCENT));
+        resSeek.setProgressBackgroundTintList(ColorStateList.valueOf(0xFF283244));
         resSeek.setThumbTintList(ColorStateList.valueOf(SILVER));
         resSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
@@ -427,36 +417,20 @@ public class LauncherActivity extends Activity {
         card.addView(resSeek, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // Real-height quick presets computed from actual display height (e.g. 50%=540p, 67%=720p, 75%=810p on 1080p)
         int pct540 = pctForHeight(540);
         int pct720 = pctForHeight(720);
         int pct810 = pctForHeight(810);
         LinearLayout presets = new LinearLayout(this);
         presets.setOrientation(LinearLayout.HORIZONTAL);
-        presets.setPadding(0, dp(8), 0, dp(2));
+        presets.setPadding(0, dp(6), 0, dp(2));
         LinearLayout.LayoutParams p1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         p1.setMarginEnd(dp(6));
         LinearLayout.LayoutParams p2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         p2.setMarginEnd(dp(6));
         LinearLayout.LayoutParams p3 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        presets.addView(outlined("540p (" + pct540 + "%)", () -> {
-            cur[RENDER] = pct540;
-            resSeek.setProgress(pct540 - 50);
-            resValue.setText(formatRes(pct540));
-            save();
-        }), p1);
-        presets.addView(outlined("720p (" + pct720 + "%)", () -> {
-            cur[RENDER] = pct720;
-            resSeek.setProgress(pct720 - 50);
-            resValue.setText(formatRes(pct720));
-            save();
-        }), p2);
-        presets.addView(outlined("810p (" + pct810 + "%)", () -> {
-            cur[RENDER] = pct810;
-            resSeek.setProgress(pct810 - 50);
-            resValue.setText(formatRes(pct810));
-            save();
-        }), p3);
+        presets.addView(outlined("540p", () -> applyRes(pct540)), p1);
+        presets.addView(outlined("720p", () -> applyRes(pct720)), p2);
+        presets.addView(outlined("810p", () -> applyRes(pct810)), p3);
         card.addView(presets);
 
         card.addView(optionLabel("Kare Hızı"));
@@ -474,12 +448,12 @@ public class LauncherActivity extends Activity {
         LinearLayout vs = new LinearLayout(this);
         vs.setOrientation(LinearLayout.HORIZONTAL);
         vs.setGravity(Gravity.CENTER_VERTICAL);
-        vs.setPadding(0, dp(14), 0, 0);
-        TextView vsLabel = label("Dikey Senkronizasyon (VSync)", 13.5f, TEXT);
+        vs.setPadding(0, dp(12), 0, 0);
+        TextView vsLabel = label("VSync", 13f, TEXT);
         vs.addView(vsLabel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         vsync = new Switch(this);
         vsync.setThumbTintList(ColorStateList.valueOf(SILVER));
-        vsync.setTrackTintList(ColorStateList.valueOf(CRIMSON_DARK));
+        vsync.setTrackTintList(ColorStateList.valueOf(ACCENT_DARK));
         vsync.setTrackTintMode(PorterDuff.Mode.SRC_IN);
         vsync.setOnCheckedChangeListener((b, on) -> {
             if (loading) return;
@@ -490,9 +464,16 @@ public class LauncherActivity extends Activity {
         card.addView(vs);
     }
 
+    private void applyRes(int pct) {
+        cur[RENDER] = pct;
+        resSeek.setProgress(pct - 50);
+        resValue.setText(formatRes(pct));
+        save();
+    }
+
     private TextView optionLabel(String s) {
-        TextView t = label(s, 13, SUB);
-        t.setPadding(0, dp(14), 0, dp(7));
+        TextView t = label(s, 12.5f, SUB);
+        t.setPadding(0, dp(11), 0, dp(5));
         return t;
     }
 
@@ -538,7 +519,6 @@ public class LauncherActivity extends Activity {
                     Manifest.permission.WRITE_EXTERNAL_STORAGE}, STORAGE_REQUEST);
             return;
         }
-        storageAsked = true;
         try {
             startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
                     Uri.parse("package:" + getPackageName())));
@@ -641,16 +621,16 @@ public class LauncherActivity extends Activity {
     private LinearLayout card() {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
-        c.setBackground(roundStroke(CARD_BG, CARD_BORDER, dp(RAD)));
-        c.setPadding(dp(16), dp(14), dp(16), dp(16));
+        c.setBackground(roundStroke(CARD_BG, CARD_BORDER, dp(12)));
+        c.setPadding(dp(14), dp(12), dp(14), dp(14));
         return c;
     }
 
     private TextView sectionTitle(String s) {
-        TextView t = label(s, 11, WEB_BLUE);
+        TextView t = label(s, 10.5f, SILVER);
         t.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
-        t.setLetterSpacing(0.15f);
-        t.setPadding(0, 0, 0, dp(10));
+        t.setLetterSpacing(0.18f);
+        t.setPadding(0, 0, 0, dp(8));
         return t;
     }
 
@@ -669,29 +649,30 @@ public class LauncherActivity extends Activity {
     }
 
     private TextView filled(String s, Runnable r) {
-        TextView b = label(s, 13.5f, TEXT);
+        TextView b = label(s, 13f, TEXT);
         b.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
         b.setGravity(Gravity.CENTER);
-        b.setPadding(dp(14), dp(11), dp(14), dp(11));
-        b.setBackground(ripple(round(CRIMSON, dp(PILL_RAD)), 0x44FFFFFF));
+        b.setPadding(dp(14), dp(10), dp(14), dp(10));
+        b.setBackground(ripple(round(ACCENT, dp(8)), 0x44FFFFFF));
         b.setOnClickListener(x -> r.run());
         return b;
     }
 
     private TextView outlined(String s, Runnable r) {
-        TextView b = label(s, 12.5f, SILVER);
+        TextView b = label(s, 12f, SILVER);
         b.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
         b.setGravity(Gravity.CENTER);
-        b.setPadding(dp(10), dp(10), dp(10), dp(10));
-        b.setBackground(ripple(roundStroke(PILL_BG, PILL_BORDER, dp(PILL_RAD)), 0x33FFFFFF));
+        b.setPadding(dp(8), dp(8), dp(8), dp(8));
+        b.setBackground(ripple(roundStroke(PILL_BG, PILL_BORDER, dp(8)), 0x33FFFFFF));
         b.setOnClickListener(x -> r.run());
         return b;
     }
 
     private Drawable heroButtonBg() {
         GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-                new int[] {CRIMSON, 0xFFD44E06, 0xFF9C3800});
-        g.setCornerRadius(dp(12));
+                new int[] {ACCENT, 0xFFD04A04, ACCENT_DARK});
+        g.setCornerRadius(dp(10));
+        g.setStroke(dp(1), 0x55FFFFFF);
         return g;
     }
 
@@ -725,14 +706,14 @@ public class LauncherActivity extends Activity {
         Segmented(String[] labels, IntConsumer onSelect) {
             view = new LinearLayout(LauncherActivity.this);
             view.setOrientation(LinearLayout.HORIZONTAL);
-            view.setBackground(roundStroke(PILL_BG, PILL_BORDER, dp(PILL_RAD)));
+            view.setBackground(roundStroke(PILL_BG, PILL_BORDER, dp(8)));
             view.setPadding(dp(3), dp(3), dp(3), dp(3));
             items = new TextView[labels.length];
             for (int i = 0; i < labels.length; i++) {
                 final int idx = i;
-                TextView t = label(labels[i], 12.5f, SUB);
+                TextView t = label(labels[i], 12f, SUB);
                 t.setGravity(Gravity.CENTER);
-                t.setPadding(dp(6), dp(9), dp(6), dp(9));
+                t.setPadding(dp(6), dp(8), dp(6), dp(8));
                 t.setOnClickListener(x -> {
                     select(idx);
                     onSelect.accept(idx);
@@ -748,7 +729,7 @@ public class LauncherActivity extends Activity {
                 boolean on = i == clamped;
                 items[i].setTextColor(on ? TEXT : SUB);
                 items[i].setTypeface(Typeface.create(Typeface.SANS_SERIF, on ? Typeface.BOLD : Typeface.NORMAL));
-                items[i].setBackground(on ? round(CRIMSON, dp(8)) : null);
+                items[i].setBackground(on ? round(ACCENT, dp(6)) : null);
             }
         }
     }

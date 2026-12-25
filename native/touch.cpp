@@ -1,5 +1,5 @@
 // NBA Live 2005 Android on-screen touch controls native bridge.
-// Left analog stick + right open-screen camera swipe + comfortable RT (AĞ/SWING) & LT (DEPAR/REFLEX) + A/B/X/Y + START/BACK.
+// Left 360° analog stick + subtle mini "ÇALIM" Right Stick (Freestyle) + A/B/X/Y + RT/LT + START/MOLA.
 #include <toml++/toml.hpp>
 
 #include <algorithm>
@@ -19,8 +19,7 @@ namespace touch {
 namespace {
 
 std::atomic<float> g_lx{0}, g_ly{0};  // left stick, -1 to 1, y up
-std::atomic<float> g_rx{0}, g_ry{0};  // right stick held, -1 to 1, y up
-std::atomic<float> g_sx{0}, g_sy{0};  // right stick camera drag impulse (eased smoothly)
+std::atomic<float> g_rx{0}, g_ry{0};  // right stick ("ÇALIM" / Freestyle), -1 to 1, y up
 std::atomic<uint32_t> g_analog{0};    // bitmask in input::Pad::analog order (0:A,1:B,2:X,3:Y,4:Black,5:White,6:LT,7:RT)
 std::atomic<uint32_t> g_buttons{0};   // input::Pad::buttons bitmask
 std::atomic<int> g_pad{-1};
@@ -32,24 +31,24 @@ enum Unit : int {
 struct Point {
     float x, y;
 };
-constexpr int kLayoutVersion = 5;
+constexpr int kLayoutVersion = 6;
 constexpr Point kDefaultUnits[kUnitCount] = {
-    {0.145f, 0.720f},  // STICK (left 360° analog stick)
-    {0.835f, 0.830f},  // A (ZIPLA / SEÇ)
-    {0.915f, 0.690f},  // B (AĞ AT / GERİ)
-    {0.755f, 0.690f},  // X (SALDIR)
-    {0.835f, 0.550f},  // Y (YAKALA)
+    {0.145f, 0.720f},  // STICK (Sol Analog)
+    {0.835f, 0.830f},  // A (PAS)
+    {0.915f, 0.690f},  // B (ŞUT)
+    {0.755f, 0.690f},  // X (SMAÇ)
+    {0.835f, 0.550f},  // Y (BLOK)
     {0.145f, 0.370f},  // DPAD
-    {0.440f, 0.085f},  // START (MENÜ)
-    {0.560f, 0.085f},  // BACK (HARİTA)
-    {0.130f, 0.435f},  // LT (DEPAR / REFLEX)
-    {0.895f, 0.405f},  // RT (AĞ / SWING)
+    {0.440f, 0.085f},  // START
+    {0.560f, 0.085f},  // BACK (MOLA)
+    {0.130f, 0.435f},  // LT (POST)
+    {0.895f, 0.405f},  // RT (TURBO)
     {0.270f, 0.900f},  // L3
     {0.680f, 0.900f},  // R3
     {0.055f, 0.085f},  // GEAR (AYARLAR)
     {0.755f, 0.405f},  // WHITE
     {0.920f, 0.250f},  // BLACK
-    {0.620f, 0.720f},  // RSTICK
+    {0.680f, 0.520f},  // RSTICK (Mini ÇALIM halkası)
 };
 
 std::array<Point, kUnitCount> g_units = [] {
@@ -70,43 +69,39 @@ std::array<float, kUnitCount> g_scale = [] {
 void Init() { LOGI("touch: NBA Live 2005 basketball touch overlay active"); }
 
 void Set(uint32_t buttons, uint32_t analog, float lx, float ly, float rx, float ry) {
-    g_buttons = buttons;
-    g_analog = analog;
-    g_lx = std::clamp(lx, -1.0f, 1.0f);
-    g_ly = std::clamp(ly, -1.0f, 1.0f);
-    g_rx = std::clamp(rx, -1.0f, 1.0f);
-    g_ry = std::clamp(ry, -1.0f, 1.0f);
+    g_buttons.store(buttons, std::memory_order_release);
+    g_analog.store(analog, std::memory_order_release);
+    g_lx.store(std::clamp(lx, -1.0f, 1.0f), std::memory_order_release);
+    g_ly.store(std::clamp(ly, -1.0f, 1.0f), std::memory_order_release);
+    g_rx.store(std::clamp(rx, -1.0f, 1.0f), std::memory_order_release);
+    g_ry.store(std::clamp(ry, -1.0f, 1.0f), std::memory_order_release);
 }
 
-void Swipe(float dx, float dy) {
-    float sens = std::clamp<float>(float(game::Opt().camera_sensitivity) / 100.0f, 0.5f, 3.0f);
-    g_sx = std::clamp(g_sx.load() + dx * sens, -1.0f, 1.0f);
-    g_sy = std::clamp(g_sy.load() + dy * sens, -1.0f, 1.0f);
+void Swipe(float, float) {
+    // Unused in NBA Live 2005: Right Stick (Freestyle) is driven cleanly by the dedicated mini ÇALIM ring
+    // so stray touches near X/Y/A/B never inject accidental Right Stick deflections.
 }
 
 void Apply(input::Pad& pad) {
-    uint32_t analog = g_analog.load();
-    uint32_t buttons = g_buttons.load();
-    float lx = g_lx.load(), ly = g_ly.load();
-    float sx = g_sx.load(), sy = g_sy.load();
-    float rx = std::clamp(g_rx.load() + sx, -1.0f, 1.0f);
-    float ry = std::clamp(g_ry.load() + sy, -1.0f, 1.0f);
+    const uint32_t analog = g_analog.load(std::memory_order_acquire);
+    const uint32_t buttons = g_buttons.load(std::memory_order_acquire);
+    const float lx = g_lx.load(std::memory_order_acquire);
+    const float ly = g_ly.load(std::memory_order_acquire);
+    const float rx = g_rx.load(std::memory_order_acquire);
+    const float ry = g_ry.load(std::memory_order_acquire);
 
-    if (analog || buttons || lx || ly || rx || ry) pad.connected = true;
+    if (analog || buttons || lx != 0.0f || ly != 0.0f || rx != 0.0f || ry != 0.0f) pad.connected = true;
+    // Original Xbox face buttons (A/B/X/Y) & triggers (LT/RT) are analog 0..255: hold full 255 every frame while pressed
     for (int i = 0; i < 8; i++)
         if (analog & (1u << i)) pad.analog[i] = 0xFF;
     pad.buttons |= uint16_t(buttons);
-    if (lx || ly) {
+    if (lx != 0.0f || ly != 0.0f) {
         pad.lx = int16_t(std::lround(lx * 32767.0f));
         pad.ly = int16_t(std::lround(ly * 32767.0f));
     }
-    if (rx || ry) {
+    if (rx != 0.0f || ry != 0.0f) {
         pad.rx = int16_t(std::lround(rx * 32767.0f));
         pad.ry = int16_t(std::lround(ry * 32767.0f));
-    }
-    if (sx || sy) {
-        g_sx = std::fabs(sx) < 0.02f ? 0.0f : sx * 0.72f;
-        g_sy = std::fabs(sy) < 0.02f ? 0.0f : sy * 0.72f;
     }
     loose::Merge(pad);
 }

@@ -7,12 +7,15 @@ import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewParent;
 
-// NBA Live 2005 Basketball touch overlay:
-//   * Left  : Smooth 360-degree analog stick + FREESTYLE (LT) trigger above
-//   * Right : TURBO / DEPAR (RT) trigger + crisp A/B/X/Y basketball action diamond
-//             A (PAS / DEĞİŞ), X (ŞUT / TOP ÇAL), Y (BLOK / ZIPLAMA), B (POST / ALLEY-OOP)
-//   * Top   : Settings (⚙) on top-left (FPS counter beside it), START and MOLA (BACK) centered
+// Minimalist matte 2-finger NBA Live 2005 basketball touch overlay:
+//   * Left  : Clean 360° Left Analog Stick + POST (LT) pill above
+//   * Right : Subtle translucent mini "ÇALIM" Right Stick ring (Freestyle dribble/spin/step-back)
+//             + TURBO (RT) pill + clean A (PAS), B (ŞUT), X (SMAÇ), Y (BLOK) diamond
+//   * Top   : Settings (⚙) on top-left (FPS beside it), START and MOLA (BACK) centered
+//   * Hold safety: Face buttons & triggers latch on ACTION_DOWN and remain held at full analog 255
+//     until ACTION_UP/ACTION_POINTER_UP even if the thumb drifts slightly; no right-screen swipe steals touches.
 @SuppressLint("ViewConstructor")
 class TouchControls extends View {
 
@@ -25,20 +28,19 @@ class TouchControls extends View {
     static final int STICK = 0, A = 1, B = 2, X = 3, Y = 4, DPAD = 5, START = 6, BACK = 7, LT = 8, RT = 9, L3 = 10,
             R3 = 11, GEAR = 12, WHITE = 13, BLACK = 14, RSTICK = 15, UNITS = 16;
     static final String[] NAMES = {
-            "SOL ANALOG", "PAS / DEĞİŞ (A)", "POST / ALLEY-OOP (B)", "ŞUT / TOP ÇAL (X)", "BLOK / ZIPLAMA (Y)",
-            "D-PAD", "START", "MOLA (BACK)", "FREESTYLE (LT)", "TURBO / DEPAR (RT)", "L3", "R3", "AYARLAR",
-            "WHITE", "BLACK", "FREESTYLE ÇUBUK"
+            "SOL ANALOG", "PAS (A)", "ŞUT (B)", "SMAÇ (X)", "BLOK (Y)",
+            "D-PAD", "START", "MOLA", "POST (LT)", "TURBO (RT)", "L3", "R3", "AYARLAR",
+            "WHITE", "BLACK", "ÇALIM (SAĞ ANALOG)"
     };
 
     // Xbox input::Pad bitmasks
-    private static final int UP = 1, DOWN = 1 << 1, LEFT = 1 << 2, RIGHT = 1 << 3,
-            BIT_START = 1 << 4, BIT_BACK = 1 << 5;
+    private static final int BIT_START = 1 << 4, BIT_BACK = 1 << 5;
     private static final int AN_A = 0, AN_B = 1, AN_X = 2, AN_Y = 3, AN_LT = 6, AN_RT = 7;
 
     // Pointer roles
     private static final int NONE = -1;
     private static final int ROLE_STICK = 1;
-    private static final int ROLE_CAM_DRAG = 2;
+    private static final int ROLE_RSTICK = 2;
     private static final int ROLE_RT = 3;
     private static final int ROLE_LT = 4;
     private static final int ROLE_A = 5;
@@ -49,15 +51,14 @@ class TouchControls extends View {
     private static final int ROLE_BACK = 10;
     private static final int ROLE_GEAR = 11;
 
-    // NBA Live 2005 Arena-Dark & Hardwood-Orange HUD palette
-    private static final int COL_NAVY = 0xFF0E1526;
-    private static final int COL_RIM = 0xFF4F648E;
-    private static final int COL_CRIMSON = 0xFFEA5B0C;
-    private static final int COL_CYAN = 0xFF38BDF8;
-    private static final int COL_GREEN = 0xFF2CE07A;
-    private static final int COL_BLUE = 0xFF429CFF;
-    private static final int COL_AMBER = 0xFFFFCA3A;
-    private static final int COL_WHITE = 0xFFF5F8FF;
+    // Restrained minimalist matte palette (thin borders, low visual noise)
+    private static final int COL_BG = 0xFF0E131D;
+    private static final int COL_RIM = 0xFFC5D0E0;
+    private static final int COL_ACCENT = 0xFFEA5B0C;
+    private static final int COL_GREEN = 0xFF4CD98A;
+    private static final int COL_BLUE = 0xFF5CA8FF;
+    private static final int COL_AMBER = 0xFFF2C14E;
+    private static final int COL_WHITE = 0xFFF2F5FA;
 
     private final Nl2005Activity activity;
     private final float[] ux = new float[UNITS], uy = new float[UNITS], scale = new float[UNITS];
@@ -67,11 +68,11 @@ class TouchControls extends View {
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint subPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
-    // Geometry rects (zero alloc in touch/draw)
     private final RectF rGear = new RectF();
     private final RectF rStart = new RectF();
     private final RectF rBack = new RectF();
     private final RectF rStick = new RectF();
+    private final RectF rRStick = new RectF();
     private final RectF rLT = new RectF();
     private final RectF rRT = new RectF();
     private final RectF rA = new RectF();
@@ -79,27 +80,21 @@ class TouchControls extends View {
     private final RectF rX = new RectF();
     private final RectF rY = new RectF();
 
-    private int opacity = 85;
+    private int opacity = 80;
     private boolean pad = false;
 
-    // Multi-touch pointer table
     private static final int MAX = 10;
     private final int[] ids = new int[MAX];
     private final int[] roles = new int[MAX];
     private final float[] fx = new float[MAX];
     private final float[] fy = new float[MAX];
-    private final float[] startX = new float[MAX];
-    private final float[] startY = new float[MAX];
-    private final float[] lastX = new float[MAX];
-    private final float[] lastY = new float[MAX];
     private int fingers = 0;
 
-    // Active output state
     private int buttons = 0, analog = 0;
-    private float lx = 0f, ly = 0f;
+    private float lx = 0f, ly = 0f, rx = 0f, ry = 0f;
     private float stickKnobX = 0f, stickKnobY = 0f;
+    private float rStickKnobX = 0f, rStickKnobY = 0f;
 
-    // Layout editor state
     private boolean editing = false;
     private int selected = -1;
     private LayoutEditor editor;
@@ -112,7 +107,7 @@ class TouchControls extends View {
         textPaint.setTextAlign(Paint.Align.CENTER);
         textPaint.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
         subPaint.setTextAlign(Paint.Align.CENTER);
-        subPaint.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
+        subPaint.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL));
         for (int i = 0; i < UNITS; i++) scale[i] = 1f;
         reloadLayout();
         reloadSettings();
@@ -147,8 +142,9 @@ class TouchControls extends View {
         fingers = 0;
         buttons = 0;
         analog = 0;
-        lx = ly = 0f;
+        lx = ly = rx = ry = 0f;
         stickKnobX = stickKnobY = 0f;
+        rStickKnobX = rStickKnobY = 0f;
         send();
         invalidate();
     }
@@ -185,53 +181,59 @@ class TouchControls extends View {
         float w = getWidth();
         float h = getHeight();
         if (w <= 0 || h <= 0) return;
-        float u = Math.min(w, h);  // ~720 px on Realme C55 landscape
+        float u = Math.min(w, h);
 
-        // Top bar: Settings (left), START + BACK (top center)
+        // Top bar: minimal Settings gear (left) + START & MOLA (top center)
         float topY = u * 0.028f;
-        float topH = u * 0.082f;
+        float topH = u * 0.074f;
         rGear.set(w * 0.022f, topY, w * 0.022f + topH, topY + topH);
 
-        float pillW = u * 0.175f;
-        float gap = u * 0.024f;
+        float pillW = u * 0.145f;
+        float gap = u * 0.022f;
         float midX = w * 0.50f;
         rStart.set(midX - gap * 0.5f - pillW, topY, midX - gap * 0.5f, topY + topH);
         rBack.set(midX + gap * 0.5f, topY, midX + gap * 0.5f + pillW, topY + topH);
 
-        // Left: Smooth 360° analog stick
+        // Left: Clean 360° analog stick
         float sScale = clamp(scale[STICK], 0.7f, 1.4f);
-        float stickD = u * 0.34f * sScale;
-        float stickCx = w * 0.145f;
-        float stickCy = h - u * 0.255f;
-        rStick.set(stickCx - stickD * 0.5f, stickCy - stickD * 0.5f,
-                stickCx + stickD * 0.5f, stickCy + stickD * 0.5f);
+        float stickD = u * 0.31f * sScale;
+        float stickCx = w * 0.140f;
+        float stickCy = h - u * 0.245f;
+        setCircle(rStick, stickCx, stickCy, stickD * 0.5f);
 
-        // Left shoulder trigger above stick: DEPAR / REFLEX (LT)
+        // Left shoulder pill above stick: POST (LT)
         float ltScale = clamp(scale[LT], 0.7f, 1.4f);
-        float trigW = u * 0.255f * ltScale;
-        float trigH = u * 0.118f * ltScale;
+        float ltW = u * 0.205f * ltScale;
+        float ltH = u * 0.095f * ltScale;
         float ltL = w * 0.036f;
-        float ltB = rStick.top - u * 0.055f;
-        rLT.set(ltL, ltB - trigH, ltL + trigW, ltB);
+        float ltB = rStick.top - u * 0.050f;
+        rLT.set(ltL, ltB - ltH, ltL + ltW, ltB);
 
-        // Right: A/B/X/Y action diamond
+        // Right: Clean A/B/X/Y basketball diamond
         float bScale = clamp(scale[A], 0.7f, 1.4f);
-        float btnD = u * 0.142f * bScale;
-        float spread = u * 0.132f * bScale;
-        float diaCx = w - w * 0.150f;
-        float diaCy = h - u * 0.255f;
+        float btnD = u * 0.136f * bScale;
+        float spread = u * 0.128f * bScale;
+        float diaCx = w - w * 0.142f;
+        float diaCy = h - u * 0.245f;
         setCircle(rA, diaCx, diaCy + spread, btnD * 0.5f);
         setCircle(rY, diaCx, diaCy - spread, btnD * 0.5f);
         setCircle(rX, diaCx - spread, diaCy, btnD * 0.5f);
         setCircle(rB, diaCx + spread, diaCy, btnD * 0.5f);
 
-        // Right shoulder trigger comfortably above diamond: AĞ / SWING (RT)
+        // Right shoulder pill above diamond: TURBO (RT)
         float rtScale = clamp(scale[RT], 0.7f, 1.4f);
-        float rtW = u * 0.275f * rtScale;
-        float rtH = u * 0.132f * rtScale;
+        float rtW = u * 0.220f * rtScale;
+        float rtH = u * 0.100f * rtScale;
         float rtR = w - w * 0.032f;
-        float rtB = rY.top - u * 0.048f;
+        float rtB = rY.top - u * 0.044f;
         rRT.set(rtR - rtW, rtB - rtH, rtR, rtB);
+
+        // Subtle mini "ÇALIM" Right Stick ring just up-left of X/Y/A/B for comfortable right-thumb reach
+        float rsScale = clamp(scale[RSTICK], 0.7f, 1.4f);
+        float rsD = u * 0.200f * rsScale;
+        float rsCx = rX.left - u * 0.115f;
+        float rsCy = rY.centerY() + u * 0.015f;
+        setCircle(rRStick, rsCx, rsCy, rsD * 0.5f);
     }
 
     private static void setCircle(RectF out, float cx, float cy, float r) {
@@ -250,6 +252,7 @@ class TouchControls extends View {
             if (action == MotionEvent.ACTION_DOWN) {
                 float x = e.getX(), y = e.getY();
                 if (rStick.contains(x, y)) selected = STICK;
+                else if (rRStick.contains(x, y)) selected = RSTICK;
                 else if (rRT.contains(x, y)) selected = RT;
                 else if (rLT.contains(x, y)) selected = LT;
                 else if (rA.contains(x, y) || rB.contains(x, y) || rX.contains(x, y) || rY.contains(x, y)) selected = A;
@@ -264,6 +267,8 @@ class TouchControls extends View {
         switch (action) {
             case MotionEvent.ACTION_DOWN:
             case MotionEvent.ACTION_POINTER_DOWN: {
+                ViewParent parent = getParent();
+                if (parent != null) parent.requestDisallowInterceptTouchEvent(true);
                 float x = e.getX(idx), y = e.getY(idx);
                 int role = hitTest(x, y);
                 if (role == ROLE_GEAR) {
@@ -276,10 +281,6 @@ class TouchControls extends View {
                     roles[fingers] = role;
                     fx[fingers] = x;
                     fy[fingers] = y;
-                    startX[fingers] = x;
-                    startY[fingers] = y;
-                    lastX[fingers] = x;
-                    lastY[fingers] = y;
                     fingers++;
                     recompute();
                     send();
@@ -288,25 +289,15 @@ class TouchControls extends View {
                 return true;
             }
             case MotionEvent.ACTION_MOVE: {
+                // Keep every latched face button / trigger held regardless of finger drift until ACTION_UP;
+                // only update stick positions so moving the thumb on B/X/A/Y never cancels a shot hold.
                 boolean changed = false;
-                float u = Math.max(Math.min(getWidth(), getHeight()), 1f);
                 for (int i = 0; i < e.getPointerCount(); i++) {
-                    int id = e.getPointerId(i);
-                    int slot = findPointer(id);
+                    int slot = findPointer(e.getPointerId(i));
                     if (slot >= 0) {
-                        float nx = e.getX(i), ny = e.getY(i);
-                        if (roles[slot] == ROLE_CAM_DRAG) {
-                            float dx = (nx - lastX[slot]) / (u * 0.20f);
-                            float dy = -(ny - lastY[slot]) / (u * 0.20f);
-                            if (Math.abs(dx) > 0.001f || Math.abs(dy) > 0.001f) {
-                                nativeTouchSwipe(dx, dy);
-                            }
-                        }
-                        lastX[slot] = nx;
-                        lastY[slot] = ny;
-                        fx[slot] = nx;
-                        fy[slot] = ny;
-                        changed = true;
+                        fx[slot] = e.getX(i);
+                        fy[slot] = e.getY(i);
+                        if (roles[slot] == ROLE_STICK || roles[slot] == ROLE_RSTICK) changed = true;
                     }
                 }
                 if (changed) {
@@ -336,22 +327,37 @@ class TouchControls extends View {
     }
 
     private int hitTest(float x, float y) {
-        if (hit(rGear, x, y, 12)) return ROLE_GEAR;
+        if (hit(rGear, x, y, 14)) return ROLE_GEAR;
         if (pad) return NONE;
         if (hit(rStart, x, y, 10)) return ROLE_START;
         if (hit(rBack, x, y, 10)) return ROLE_BACK;
-        if (hit(rRT, x, y, 18)) return ROLE_RT;
-        if (hit(rLT, x, y, 18)) return ROLE_LT;
-        if (hitCircle(rA, x, y, 12)) return ROLE_A;
-        if (hitCircle(rB, x, y, 12)) return ROLE_B;
-        if (hitCircle(rX, x, y, 12)) return ROLE_X;
-        if (hitCircle(rY, x, y, 12)) return ROLE_Y;
-        if (hitCircle(rStick, x, y, 36)) return ROLE_STICK;
+        if (hit(rRT, x, y, 16)) return ROLE_RT;
+        if (hit(rLT, x, y, 16)) return ROLE_LT;
+        // Face buttons checked by nearest center within generous touch radius so adjacent hits never misfire
+        int face = hitNearestFace(x, y, 20f);
+        if (face != NONE) return face;
+        if (hitCircle(rRStick, x, y, 24) && !isRoleHeld(ROLE_RSTICK)) return ROLE_RSTICK;
+        if (hitCircle(rStick, x, y, 36) && !isRoleHeld(ROLE_STICK)) return ROLE_STICK;
         // Left open bottom half also acts as floating analog stick if no stick finger active
         if (x < getWidth() * 0.42f && y > getHeight() * 0.40f && !isRoleHeld(ROLE_STICK)) return ROLE_STICK;
-        // Right open area smoothly rotates camera
-        if (x >= getWidth() * 0.42f) return ROLE_CAM_DRAG;
         return NONE;
+    }
+
+    private int hitNearestFace(float x, float y, float slop) {
+        RectF[] rects = {rA, rB, rX, rY};
+        int[] rls = {ROLE_A, ROLE_B, ROLE_X, ROLE_Y};
+        int best = NONE;
+        float bestD2 = Float.MAX_VALUE;
+        for (int i = 0; i < 4; i++) {
+            float rad = rects[i].width() * 0.5f + slop;
+            float dx = x - rects[i].centerX(), dy = y - rects[i].centerY();
+            float d2 = dx * dx + dy * dy;
+            if (d2 <= rad * rad && d2 < bestD2) {
+                bestD2 = d2;
+                best = rls[i];
+            }
+        }
+        return best;
     }
 
     private static boolean hit(RectF r, float x, float y, float padPx) {
@@ -376,10 +382,6 @@ class TouchControls extends View {
             roles[slot] = roles[last];
             fx[slot] = fx[last];
             fy[slot] = fy[last];
-            startX[slot] = startX[last];
-            startY[slot] = startY[last];
-            lastX[slot] = lastX[last];
-            lastY[slot] = lastY[last];
         }
         fingers--;
     }
@@ -393,52 +395,47 @@ class TouchControls extends View {
         int btn = 0;
         int an = 0;
         float outLx = 0f, outLy = 0f;
-        float knobX = 0f, knobY = 0f;
+        float outRx = 0f, outRy = 0f;
+        float lKnobX = 0f, lKnobY = 0f;
+        float rKnobX = 0f, rKnobY = 0f;
 
         for (int i = 0; i < fingers; i++) {
             switch (roles[i]) {
-                case ROLE_START:
-                    btn |= BIT_START;
-                    break;
-                case ROLE_BACK:
-                    btn |= BIT_BACK;
-                    break;
-                case ROLE_RT:
-                    an |= (1 << AN_RT);
-                    break;
-                case ROLE_LT:
-                    an |= (1 << AN_LT);
-                    break;
-                case ROLE_A:
-                    an |= (1 << AN_A);
-                    break;
-                case ROLE_B:
-                    an |= (1 << AN_B);
-                    break;
-                case ROLE_X:
-                    an |= (1 << AN_X);
-                    break;
-                case ROLE_Y:
-                    an |= (1 << AN_Y);
-                    break;
+                case ROLE_START: btn |= BIT_START; break;
+                case ROLE_BACK:  btn |= BIT_BACK; break;
+                case ROLE_RT:    an |= (1 << AN_RT); break;
+                case ROLE_LT:    an |= (1 << AN_LT); break;
+                case ROLE_A:     an |= (1 << AN_A); break;
+                case ROLE_B:     an |= (1 << AN_B); break;
+                case ROLE_X:     an |= (1 << AN_X); break;
+                case ROLE_Y:     an |= (1 << AN_Y); break;
                 case ROLE_STICK: {
-                    float cx = rStick.centerX();
-                    float cy = rStick.centerY();
+                    float cx = rStick.centerX(), cy = rStick.centerY();
                     float rad = Math.max(rStick.width() * 0.44f, 1f);
-                    float dx = (fx[i] - cx) / rad;
-                    float dy = (fy[i] - cy) / rad;
+                    float dx = (fx[i] - cx) / rad, dy = (fy[i] - cy) / rad;
                     float mag = (float) Math.hypot(dx, dy);
-                    if (mag > 1f) {
-                        dx /= mag;
-                        dy /= mag;
-                        mag = 1f;
-                    }
-                    knobX = dx;
-                    knobY = dy;
+                    if (mag > 1f) { dx /= mag; dy /= mag; mag = 1f; }
+                    lKnobX = dx;
+                    lKnobY = dy;
                     if (mag > 0.08f) {
                         float scaled = (mag - 0.08f) / 0.92f;
                         outLx = (dx / mag) * scaled;
-                        outLy = -(dy / mag) * scaled;  // Xbox stick +Y is up
+                        outLy = -(dy / mag) * scaled;
+                    }
+                    break;
+                }
+                case ROLE_RSTICK: {
+                    float cx = rRStick.centerX(), cy = rRStick.centerY();
+                    float rad = Math.max(rRStick.width() * 0.46f, 1f);
+                    float dx = (fx[i] - cx) / rad, dy = (fy[i] - cy) / rad;
+                    float mag = (float) Math.hypot(dx, dy);
+                    if (mag > 1f) { dx /= mag; dy /= mag; mag = 1f; }
+                    rKnobX = dx;
+                    rKnobY = dy;
+                    if (mag > 0.06f) {
+                        float scaled = (mag - 0.06f) / 0.94f;
+                        outRx = (dx / mag) * scaled;
+                        outRy = -(dy / mag) * scaled;  // Xbox +Y is up
                     }
                     break;
                 }
@@ -450,15 +447,19 @@ class TouchControls extends View {
         analog = an;
         lx = outLx;
         ly = outLy;
-        stickKnobX = knobX;
-        stickKnobY = knobY;
+        rx = outRx;
+        ry = outRy;
+        stickKnobX = lKnobX;
+        stickKnobY = lKnobY;
+        rStickKnobX = rKnobX;
+        rStickKnobY = rKnobY;
     }
 
     private void send() {
-        nativeTouchPad(buttons, analog, lx, ly, 0f, 0f);
+        nativeTouchPad(buttons, analog, lx, ly, rx, ry);
     }
 
-    // ---------------------------------------------------------------- drawing
+    // ---------------------------------------------------------------- minimalist matte drawing
 
     @Override
     protected void onDraw(Canvas c) {
@@ -467,99 +468,124 @@ class TouchControls extends View {
         float u = Math.min(getWidth(), getHeight());
         if (u <= 0) return;
 
-        // Settings gear (always visible)
-        drawPill(c, rGear, "⚙", null, COL_NAVY, COL_RIM, false, alphaScale, u * 0.036f);
+        // Top-left settings gear (always visible, thin matte style)
+        drawPill(c, rGear, "⚙", null, COL_RIM, false, alphaScale * 0.85f, u * 0.032f);
         if (pad) return;
 
-        // Top START & MOLA (BACK)
-        drawPill(c, rStart, "START", null, COL_NAVY, COL_RIM, isRoleHeld(ROLE_START), alphaScale, u * 0.025f);
-        drawPill(c, rBack, "MOLA", null, COL_NAVY, COL_RIM, isRoleHeld(ROLE_BACK), alphaScale, u * 0.025f);
+        // Top START & MOLA
+        drawPill(c, rStart, "START", null, COL_RIM, isRoleHeld(ROLE_START), alphaScale * 0.78f, u * 0.021f);
+        drawPill(c, rBack, "MOLA", null, COL_RIM, isRoleHeld(ROLE_BACK), alphaScale * 0.78f, u * 0.021f);
 
-        // Left analog stick
+        // Left stick + POST (LT)
         drawStick(c, alphaScale, u);
+        drawPill(c, rLT, "POST", "LT", COL_RIM, isRoleHeld(ROLE_LT), alphaScale * 0.85f, u * 0.021f);
 
-        // Left LT: FREESTYLE
-        drawPill(c, rLT, "FREESTYLE", "LT", COL_NAVY, COL_CYAN, isRoleHeld(ROLE_LT), alphaScale, u * 0.024f);
+        // Right TURBO (RT) + subtle mini "ÇALIM" Right Stick ring
+        drawPill(c, rRT, "TURBO", "RT", COL_ACCENT, isRoleHeld(ROLE_RT), alphaScale * 0.90f, u * 0.022f);
+        drawCalimRing(c, alphaScale, u);
 
-        // Right RT: TURBO / DEPAR
-        drawPill(c, rRT, "TURBO / DEPAR", "RT", 0xFF3D1906, COL_CRIMSON, isRoleHeld(ROLE_RT), alphaScale, u * 0.025f);
-
-        // Right basketball action diamond
-        drawActionBtn(c, rA, "A", "PAS/DEĞİŞ", COL_GREEN, isRoleHeld(ROLE_A), alphaScale, u);
-        drawActionBtn(c, rB, "B", "POST/ALLEY", COL_CRIMSON, isRoleHeld(ROLE_B), alphaScale, u);
-        drawActionBtn(c, rX, "X", "ŞUT/ÇAL", COL_BLUE, isRoleHeld(ROLE_X), alphaScale, u);
-        drawActionBtn(c, rY, "Y", "BLOK/ZIPLA", COL_AMBER, isRoleHeld(ROLE_Y), alphaScale, u);
+        // Minimalist A/B/X/Y basketball diamond
+        drawActionBtn(c, rA, "A", "PAS", COL_GREEN, isRoleHeld(ROLE_A), alphaScale, u);
+        drawActionBtn(c, rB, "B", "ŞUT", COL_ACCENT, isRoleHeld(ROLE_B), alphaScale, u);
+        drawActionBtn(c, rX, "X", "SMAÇ", COL_BLUE, isRoleHeld(ROLE_X), alphaScale, u);
+        drawActionBtn(c, rY, "Y", "BLOK", COL_AMBER, isRoleHeld(ROLE_Y), alphaScale, u);
     }
 
     private void drawStick(Canvas c, float alpha, float u) {
         float cx = rStick.centerX(), cy = rStick.centerY(), rad = rStick.width() * 0.5f;
         boolean active = isRoleHeld(ROLE_STICK);
 
-        fillPaint.setColor(withAlpha(COL_NAVY, (active ? 0.56f : 0.36f) * alpha));
+        fillPaint.setColor(withAlpha(COL_BG, (active ? 0.42f : 0.24f) * alpha));
         c.drawCircle(cx, cy, rad, fillPaint);
 
-        strokePaint.setStrokeWidth(Math.max(2f, u * 0.0045f));
-        strokePaint.setColor(withAlpha(active ? COL_CRIMSON : COL_RIM, (active ? 0.92f : 0.65f) * alpha));
+        strokePaint.setStrokeWidth(Math.max(1.5f, u * 0.0026f));
+        strokePaint.setColor(withAlpha(active ? COL_ACCENT : COL_RIM, (active ? 0.78f : 0.42f) * alpha));
         c.drawCircle(cx, cy, rad, strokePaint);
 
-        // Inner crosshairs
-        strokePaint.setStrokeWidth(Math.max(1.5f, u * 0.0025f));
-        strokePaint.setColor(withAlpha(COL_WHITE, 0.22f * alpha));
-        c.drawCircle(cx, cy, rad * 0.45f, strokePaint);
-
-        // Movable thumb knob
         float kx = cx + stickKnobX * rad * 0.48f;
         float ky = cy + stickKnobY * rad * 0.48f;
-        float kr = rad * 0.36f;
-        fillPaint.setColor(withAlpha(active ? COL_CRIMSON : 0xFF233669, (active ? 0.88f : 0.68f) * alpha));
+        float kr = rad * 0.34f;
+        fillPaint.setColor(withAlpha(active ? COL_ACCENT : COL_RIM, (active ? 0.68f : 0.28f) * alpha));
         c.drawCircle(kx, ky, kr, fillPaint);
-        strokePaint.setStrokeWidth(Math.max(2f, u * 0.004f));
-        strokePaint.setColor(withAlpha(COL_WHITE, (active ? 0.92f : 0.55f) * alpha));
+        strokePaint.setStrokeWidth(Math.max(1.5f, u * 0.0024f));
+        strokePaint.setColor(withAlpha(COL_WHITE, (active ? 0.85f : 0.45f) * alpha));
         c.drawCircle(kx, ky, kr, strokePaint);
     }
 
-    private void drawPill(Canvas c, RectF r, String label, String sub, int bg, int accent, boolean held,
+    // Ultra-subtle translucent mini "ÇALIM" Right Stick ring: very faint when untouched so court stays clear
+    private void drawCalimRing(Canvas c, float alpha, float u) {
+        float cx = rRStick.centerX(), cy = rRStick.centerY(), rad = rRStick.width() * 0.5f;
+        boolean active = isRoleHeld(ROLE_RSTICK);
+
+        fillPaint.setColor(withAlpha(COL_BG, (active ? 0.44f : 0.16f) * alpha));
+        c.drawCircle(cx, cy, rad, fillPaint);
+
+        strokePaint.setStrokeWidth(Math.max(1.25f, u * 0.0022f));
+        strokePaint.setColor(withAlpha(active ? COL_ACCENT : COL_RIM, (active ? 0.82f : 0.30f) * alpha));
+        c.drawCircle(cx, cy, rad, strokePaint);
+
+        // Subtle label when idle
+        if (!active) {
+            subPaint.setTextSize(rad * 0.28f);
+            subPaint.setColor(withAlpha(COL_WHITE, 0.42f * alpha));
+            float ty = cy - (subPaint.descent() + subPaint.ascent()) * 0.5f;
+            c.drawText("ÇALIM", cx, ty, subPaint);
+        }
+
+        // Movable knob dot
+        float kx = cx + rStickKnobX * rad * 0.52f;
+        float ky = cy + rStickKnobY * rad * 0.52f;
+        float kr = rad * (active ? 0.30f : 0.16f);
+        if (active) {
+            fillPaint.setColor(withAlpha(COL_ACCENT, 0.72f * alpha));
+            c.drawCircle(kx, ky, kr, fillPaint);
+            strokePaint.setColor(withAlpha(COL_WHITE, 0.88f * alpha));
+            c.drawCircle(kx, ky, kr, strokePaint);
+        }
+    }
+
+    private void drawPill(Canvas c, RectF r, String label, String sub, int accent, boolean held,
                           float alpha, float textPx) {
-        float corner = r.height() * 0.42f;
-        fillPaint.setColor(withAlpha(held ? accent : bg, (held ? 0.82f : 0.52f) * alpha));
+        float corner = r.height() * 0.45f;
+        fillPaint.setColor(withAlpha(held ? accent : COL_BG, (held ? 0.68f : 0.34f) * alpha));
         c.drawRoundRect(r, corner, corner, fillPaint);
 
-        strokePaint.setStrokeWidth(Math.max(2f, r.height() * 0.045f));
-        strokePaint.setColor(withAlpha(held ? COL_WHITE : accent, (held ? 0.95f : 0.78f) * alpha));
+        strokePaint.setStrokeWidth(Math.max(1.4f, r.height() * 0.030f));
+        strokePaint.setColor(withAlpha(held ? COL_WHITE : accent, (held ? 0.88f : 0.46f) * alpha));
         c.drawRoundRect(r, corner, corner, strokePaint);
 
         textPaint.setTextSize(textPx);
-        textPaint.setColor(withAlpha(COL_WHITE, (held ? 1.0f : 0.90f) * alpha));
+        textPaint.setColor(withAlpha(COL_WHITE, (held ? 0.98f : 0.80f) * alpha));
         if (sub == null) {
             float ty = r.centerY() - (textPaint.descent() + textPaint.ascent()) * 0.5f;
             c.drawText(label, r.centerX(), ty, textPaint);
         } else {
-            float ty = r.centerY() - textPx * 0.10f;
+            float ty = r.centerY() - textPx * 0.06f;
             c.drawText(label, r.centerX(), ty, textPaint);
-            subPaint.setTextSize(textPx * 0.68f);
-            subPaint.setColor(withAlpha(held ? COL_WHITE : accent, 0.90f * alpha));
-            c.drawText(sub, r.centerX(), r.centerY() + textPx * 0.88f, subPaint);
+            subPaint.setTextSize(textPx * 0.64f);
+            subPaint.setColor(withAlpha(held ? COL_WHITE : accent, 0.75f * alpha));
+            c.drawText(sub, r.centerX(), r.centerY() + textPx * 0.82f, subPaint);
         }
     }
 
     private void drawActionBtn(Canvas c, RectF r, String letter, String sub, int accent, boolean held,
                                float alpha, float u) {
         float cx = r.centerX(), cy = r.centerY(), rad = r.width() * 0.5f;
-        fillPaint.setColor(withAlpha(held ? accent : COL_NAVY, (held ? 0.84f : 0.50f) * alpha));
+        fillPaint.setColor(withAlpha(held ? accent : COL_BG, (held ? 0.68f : 0.34f) * alpha));
         c.drawCircle(cx, cy, rad, fillPaint);
 
-        strokePaint.setStrokeWidth(Math.max(2f, u * 0.0045f));
-        strokePaint.setColor(withAlpha(held ? COL_WHITE : accent, (held ? 0.98f : 0.82f) * alpha));
+        strokePaint.setStrokeWidth(Math.max(1.5f, u * 0.0026f));
+        strokePaint.setColor(withAlpha(held ? COL_WHITE : accent, (held ? 0.92f : 0.56f) * alpha));
         c.drawCircle(cx, cy, rad, strokePaint);
 
-        float mainPx = rad * 0.78f;
+        float mainPx = rad * 0.72f;
         textPaint.setTextSize(mainPx);
-        textPaint.setColor(withAlpha(held ? COL_WHITE : accent, (held ? 1.0f : 0.95f) * alpha));
-        c.drawText(letter, cx, cy + mainPx * 0.14f, textPaint);
+        textPaint.setColor(withAlpha(held ? COL_WHITE : accent, (held ? 0.98f : 0.88f) * alpha));
+        c.drawText(letter, cx, cy + mainPx * 0.12f, textPaint);
 
-        subPaint.setTextSize(rad * 0.27f);
-        subPaint.setColor(withAlpha(COL_WHITE, 0.88f * alpha));
-        c.drawText(sub, cx, cy + rad * 0.66f, subPaint);
+        subPaint.setTextSize(rad * 0.30f);
+        subPaint.setColor(withAlpha(COL_WHITE, (held ? 0.95f : 0.72f) * alpha));
+        c.drawText(sub, cx, cy + rad * 0.64f, subPaint);
     }
 
     private static int withAlpha(int rgb, float a) {

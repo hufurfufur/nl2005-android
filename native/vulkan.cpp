@@ -6,6 +6,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -87,7 +88,7 @@ constexpr uint32_t kUiSets = 128;
 // the vertex, index and constant data of a frame; sized so 4000+ draw racing frames never overflow the ring
 constexpr uint64_t kUploadSize = 48ull << 20;
 // pipelines made before the cache is written to disk again (async background write; also flushed on pause & exit)
-constexpr uint32_t kPipeCacheSave = 24;
+constexpr uint32_t kPipeCacheSave = 8;
 // b0 and b1 are dynamic uniform buffers of this range, bound at each draw's offsets: the larger of the vertex
 // constants and DrawConstants, every constant upload reserving all of it
 constexpr uint64_t kUboRange = (std::max<uint64_t>(sizeof(gpu::State::vsc), sizeof(gpu::DrawConstants)) + 255) & ~255ull;
@@ -1207,12 +1208,12 @@ private:
         size_t pool_at = 0;
         std::unordered_map<uint64_t, VkDescriptorSet> sets;  // by the buffers, views and samplers written in them
         struct BindRingEntry {
+            uint64_t hash = 0;
             BindingKey key{};
             VkDescriptorSet set = VK_NULL_HANDLE;
             bool valid = false;
         };
-        BindRingEntry set_ring[8]{};
-        uint32_t set_ring_next = 0;
+        BindRingEntry set_cache[256]{};
         struct VbCacheEntry {
             const uint8_t* src = nullptr;
             uint32_t bytes = 0;
@@ -1582,6 +1583,12 @@ private:
         VkDeviceSize vb_off[16]{};
         VkDeviceSize vb_size[16]{};
         VkDeviceSize vb_stride[16]{};
+        bool vp_cache_valid = false;
+        Target* vp_rt = nullptr;
+        Target* vp_ds = nullptr;
+        uint32_t vp_gw = 0, vp_aax = 0, vp_aay = 0, vp_sc_cnt = 0;
+        float vp_x = 0, vp_y = 0, vp_w = 0, vp_h = 0;
+        uint32_t vp_sc[4]{};
     } bound_;
     DrawConstants dc_scratch_{};  // reused across draws so !fixed_transform never zeroes the 1.4 KB wv..lt tail
     struct LastStageSampler {
@@ -1609,18 +1616,16 @@ private:
         uint64_t hash = 0;
         VkShaderModule mod = VK_NULL_HANDLE;
     };
-    ShaderRingEntry vs_ring_[4]{};
-    uint32_t vs_ring_next_ = 0;
-    ShaderRingEntry ps_ring_[4]{};
-    uint32_t ps_ring_next_ = 0;
+    ShaderRingEntry vs_fast_[64]{};
+    ShaderRingEntry ps_fast_[64]{};
     std::unordered_map<uint64_t, VkPipeline> psos_;
     PsoKey last_pso_key_{};  // the last pipeline EnsurePipeline found, by its whole key
     VkPipeline last_pso_ = VK_NULL_HANDLE;
     struct PsoRingEntry {
+        uint64_t hash = 0;
         PsoKey key{};
         VkPipeline pso = VK_NULL_HANDLE;
-    } pso_ring_[8]{};
-    uint32_t pso_ring_next_ = 0;
+    } pso_fast_[256]{};
     struct LastGuestTex {
         uint64_t gen = 0;
         uint64_t frame = 0;
@@ -1710,10 +1715,77 @@ private:
     double fps_ = 0;
     std::chrono::steady_clock::time_point fps_t_ = std::chrono::steady_clock::now();
     uint64_t fps_n_ = 0;
+
+    // Async vkQueuePresentKHR worker: overlaps Android SurfaceFlinger Binder IPC (~4.5-5 ms) with next frame's vk_rec
+    std::mutex queue_mtx_;
+    std::mutex pres_mtx_;
+    std::condition_variable pres_cv_;
+    std::thread pres_thread_;
+    bool pres_stop_ = false;
+    bool pres_pending_ = false;
+    VkSwapchainKHR pres_swap_ = VK_NULL_HANDLE;
+    uint32_t pres_bi_ = 0;
+    VkSemaphore pres_sem_ = VK_NULL_HANDLE;
+    std::atomic<bool> pres_dirty_{false};
+    std::atomic<bool> pres_lost_{false};
+
+    void StartPresentWorker() {
+        if (pres_thread_.joinable()) return;
+        pres_stop_ = false;
+        pres_thread_ = std::thread([this] {
+            for (;;) {
+                VkSwapchainKHR sw = VK_NULL_HANDLE;
+                uint32_t bi = 0;
+                VkSemaphore sem = VK_NULL_HANDLE;
+                {
+                    std::unique_lock<std::mutex> lk(pres_mtx_);
+                    pres_cv_.wait(lk, [&] { return pres_stop_ || pres_pending_; });
+                    if (pres_stop_ && !pres_pending_) break;
+                    sw = pres_swap_;
+                    bi = pres_bi_;
+                    sem = pres_sem_;
+                }
+                VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
+                pi.waitSemaphoreCount = 1;
+                pi.pWaitSemaphores = &sem;
+                pi.swapchainCount = 1;
+                pi.pSwapchains = &sw;
+                pi.pImageIndices = &bi;
+                VkResult r;
+                {
+                    std::lock_guard<std::mutex> qlk(queue_mtx_);
+                    r = vkQueuePresentKHR(queue_, &pi);
+                }
+                if (r == VK_ERROR_OUT_OF_DATE_KHR) pres_dirty_.store(true, std::memory_order_release);
+                if (r == VK_ERROR_SURFACE_LOST_KHR) pres_lost_.store(true, std::memory_order_release);
+                {
+                    std::lock_guard<std::mutex> lk(pres_mtx_);
+                    pres_pending_ = false;
+                }
+                pres_cv_.notify_all();
+            }
+        });
+    }
+
+    void WaitPresentIdle() {
+        std::unique_lock<std::mutex> lk(pres_mtx_);
+        pres_cv_.wait(lk, [&] { return !pres_pending_; });
+    }
+
+    void StopPresentWorker() {
+        if (!pres_thread_.joinable()) return;
+        {
+            std::lock_guard<std::mutex> lk(pres_mtx_);
+            pres_stop_ = true;
+        }
+        pres_cv_.notify_all();
+        pres_thread_.join();
+    }
 };
 
 
 VulkanBackend::~VulkanBackend() {
+    StopPresentWorker();
     if (!dev_) return;
     vkDeviceWaitIdle(dev_);
     SavePipelineCache(false);
@@ -2748,16 +2820,14 @@ void VulkanBackend::PushBindings(const Bindings& b) {
     bool binding_hit = bound_.binding_key_set && bound_.binding_key == binding_key;
     VkDescriptorSet set = binding_hit ? bound_.binding_set : VK_NULL_HANDLE;
     VkDescriptorSet* cached = nullptr;
+    uint64_t bh = 0;
     if (!binding_hit) {
-        for (const auto& r : f.set_ring) {
-            if (r.valid && r.key == binding_key) {
-                set = r.set;
-                break;
-            }
-        }
-        if (!set) {
-            uint64_t h = Hash(&binding_key, sizeof(binding_key));
-            cached = &f.sets[h];
+        bh = Hash(&binding_key, sizeof(binding_key));
+        auto& slot = f.set_cache[bh & 255u];
+        if (slot.valid && slot.hash == bh && slot.key == binding_key) {
+            set = slot.set;
+        } else {
+            cached = &f.sets[bh];
             set = *cached;
         }
     }
@@ -2810,7 +2880,7 @@ void VulkanBackend::PushBindings(const Bindings& b) {
             bound_.binding_set = set;
             bound_.binding_key_set = true;
             if (cached) {
-                f.set_ring[f.set_ring_next++ & 7] = {binding_key, set, true};
+                f.set_cache[bh & 255u] = {bh, binding_key, set, true};
             }
         } else {
             bound_.binding_key_set = false;
@@ -2855,8 +2925,7 @@ void VulkanBackend::ResetPools(Frame& f) {
     for (VkDescriptorPool p : f.pools) vkResetDescriptorPool(dev_, p, 0);
     f.pool_at = 0;
     f.sets.clear();
-    for (auto& r : f.set_ring) r.valid = false;
-    f.set_ring_next = 0;
+    for (auto& r : f.set_cache) r.valid = false;
 }
 
 // constants in the upload ring, kUboRange reserved so the binding's fixed range stays inside what was allocated
@@ -2890,11 +2959,14 @@ void VulkanBackend::Submit(bool wait) {
     si.pCommandBuffers = cmds;
     si.signalSemaphoreCount = timeline_ ? 1 : 0;
     si.pSignalSemaphores = &fence_;
-    if (timeline_) {
-        VK_CHECK(vkQueueSubmit(queue_, 1, &si, VK_NULL_HANDLE));
-    } else {
-        std::lock_guard lock(fence_lock_);
-        VK_CHECK(vkQueueSubmit(queue_, 1, &si, SubmitFence(value)));
+    {
+        std::lock_guard<std::mutex> qlk(queue_mtx_);
+        if (timeline_) {
+            VK_CHECK(vkQueueSubmit(queue_, 1, &si, VK_NULL_HANDLE));
+        } else {
+            std::lock_guard lock(fence_lock_);
+            VK_CHECK(vkQueueSubmit(queue_, 1, &si, SubmitFence(value)));
+        }
     }
     Frame& f = CurrentFrame();
     f.fence = fence_value_;
@@ -3824,21 +3896,20 @@ void FillDepthStencil(const PsoKey& k, VkPipelineDepthStencilStateCreateInfo& ds
 
 // the console's state: the D3D12 pipeline description's fields, as Vulkan names them
 VkPipeline VulkanBackend::EnsurePipeline(const PsoKey& k, VkShaderModule vs, VkShaderModule ps) {
-    // Fast L1 ring lookup avoids hashing 160-byte PsoKey & unordered_map probe across alternating player/shadow/UI draws
+    // O(1) L1 last-draw + 256-slot direct-mapped cache (eliminates 8-way 160B memcmp scan and unordered_map probe)
     if (last_pso_ && !std::memcmp(&k, &last_pso_key_, sizeof(k))) return last_pso_;
-    for (const auto& e : pso_ring_) {
-        if (e.pso && !std::memcmp(&k, &e.key, sizeof(k))) {
-            last_pso_key_ = k;
-            last_pso_ = e.pso;
-            return e.pso;
-        }
-    }
     uint64_t h = Hash(&k, sizeof(k));
+    auto& slot = pso_fast_[h & 255u];
+    if (slot.pso && slot.hash == h && !std::memcmp(&k, &slot.key, sizeof(k))) {
+        last_pso_key_ = k;
+        last_pso_ = slot.pso;
+        return slot.pso;
+    }
     auto it = psos_.find(h);
     if (it != psos_.end()) {
         last_pso_key_ = k;
         last_pso_ = it->second;
-        pso_ring_[pso_ring_next_++ & 7] = {k, it->second};
+        slot = {h, k, it->second};
         return it->second;
     }
     VkFormat color = k.has_rt ? VkFormat(k.rtfmt) : VK_FORMAT_UNDEFINED;
@@ -4112,7 +4183,7 @@ Image* VulkanBackend::BindGuestTexture(const State& s, int stage, const TextureD
     LastGuestTex& lc = last_guest_tex_[stage];
     if (lc.tx && lc.gen == tex_cache_gen_ && lc.frame == cur_frame && lc.epoch == epoch &&
         lc.data == d.data && lc.pal_va == raw_pal && lc.format == d.format && lc.w == d.width && lc.h == d.height &&
-        lc.levels == d.levels && lc.pitch == d.pitch && lc.depth == d.depth && lc.flags == dflags && raw_pal == 0) {
+        lc.levels == d.levels && lc.pitch == d.pitch && lc.depth == d.depth && lc.flags == dflags) {
         Tex& tx = *lc.tx;
         tx.used_frame = cur_frame;
         stages.levels[stage] = tx.levels;
@@ -4153,10 +4224,8 @@ Image* VulkanBackend::BindGuestTexture(const State& s, int stage, const TextureD
         }
     }
     tx.used_frame = cur_frame;
-    if (raw_pal == 0) {
-        lc = {tex_cache_gen_, cur_frame, epoch, d.data, 0u, d.format, d.width, d.height, d.levels, d.pitch, d.depth,
-              dflags, &tx};
-    }
+    lc = {tex_cache_gen_, cur_frame, epoch, d.data, raw_pal, d.format, d.width, d.height, d.levels, d.pitch, d.depth,
+          dflags, &tx};
     stages.levels[stage] = tx.levels;
     stages.gen_mips[stage] = tx.gen_mips;
     if (fi.depth) info.shadow = ShadowDepthKind(d.format);
@@ -4384,23 +4453,22 @@ std::string VertexHlsl(const State& s, const Assembled& a, const DrawShaders& sh
 
 // sets sh.vh and sh.vs_code, compiling the shader on a cache miss
 void VulkanBackend::EnsureVertexShader(const State& s, const Assembled& a, DrawShaders& sh) {
-    for (const auto& r : vs_ring_) {
-        if (r.mod && r.key == sh.vkey) {
-            sh.vh = r.hash;
-            sh.vs_code = r.mod;
-            return;
-        }
+    auto& slot = vs_fast_[sh.vkey & 63u];
+    if (slot.mod && slot.key == sh.vkey) {
+        sh.vh = slot.hash;
+        sh.vs_code = slot.mod;
+        return;
     }
     auto vit = shader_src_.find(sh.vkey);
     if (vit != shader_src_.end()) {
         sh.vh = vit->second.hash;
         sh.vs_code = vit->second.mod;
-        vs_ring_[vs_ring_next_++ & 3] = {sh.vkey, sh.vh, sh.vs_code};
+        slot = {sh.vkey, sh.vh, sh.vs_code};
         return;
     }
     sh.vs_code = Compile(VertexHlsl(s, a, sh), "main", "vs_5_0", sh.vh);
     shader_src_[sh.vkey] = {sh.vh, sh.vs_code};
-    vs_ring_[vs_ring_next_++ & 3] = {sh.vkey, sh.vh, sh.vs_code};
+    slot = {sh.vkey, sh.vh, sh.vs_code};
 }
 
 // textures may have recorded copies that unbound the targets or moved them out of their attachment layouts
@@ -4452,18 +4520,17 @@ std::string NearDepthHlsl(std::string src) {
 void VulkanBackend::EnsurePixelShader(const PixelKey& pk, DrawShaders& sh) {
     // pixel shaders share the map with vertex shaders, the salt keeps their keys apart
     const uint64_t key = sh.pkey ^ kPixelKeySalt;
-    for (const auto& r : ps_ring_) {
-        if (r.mod && r.key == key) {
-            sh.ph = r.hash;
-            sh.ps_code = r.mod;
-            return;
-        }
+    auto& slot = ps_fast_[key & 63u];
+    if (slot.mod && slot.key == key) {
+        sh.ph = slot.hash;
+        sh.ps_code = slot.mod;
+        return;
     }
     auto pit = shader_src_.find(key);
     if (pit != shader_src_.end()) {
         sh.ph = pit->second.hash;
         sh.ps_code = pit->second.mod;
-        ps_ring_[ps_ring_next_++ & 3] = {key, sh.ph, sh.ps_code};
+        slot = {key, sh.ph, sh.ps_code};
         return;
     }
     std::string src = PixelHlsl(pk);
@@ -4471,7 +4538,7 @@ void VulkanBackend::EnsurePixelShader(const PixelKey& pk, DrawShaders& sh) {
     if (sh.near_depth) src = NearDepthHlsl(std::move(src));
     sh.ps_code = Compile(src, "main", "ps_5_0", sh.ph);
     shader_src_[key] = {sh.ph, sh.ps_code};
-    ps_ring_[ps_ring_next_++ & 3] = {key, sh.ph, sh.ps_code};
+    slot = {key, sh.ph, sh.ps_code};
 }
 
 void KeyBlend(const State& s, PsoKey& k) {
@@ -4963,6 +5030,14 @@ void VulkanBackend::SetTextureViewsAndSamplers(const State& s, const Assembled& 
 // intersected with any active scissor rect (matching SM2-NX gl_backend.cpp so 2D minimap masks cannot overflow)
 void VulkanBackend::SetViewportScissor(const State& s, uint32_t gw, bool pretransformed) {
     (void)pretransformed;
+    if (bound_.vp_cache_valid && bound_.vp_rt == bound_rt_ && bound_.vp_ds == bound_ds_ &&
+        bound_.vp_gw == gw && bound_.vp_aax == s.aa_x && bound_.vp_aay == s.aa_y &&
+        bound_.vp_x == s.viewport.x && bound_.vp_y == s.viewport.y &&
+        bound_.vp_w == s.viewport.w && bound_.vp_h == s.viewport.h &&
+        bound_.vp_sc_cnt == s.scissor_count &&
+        (!s.scissor_count || !std::memcmp(bound_.vp_sc, s.scissors, sizeof(bound_.vp_sc)))) {
+        return;
+    }
     uint32_t W = bound_rt_ ? bound_rt_->w : bound_ds_->w;
     uint32_t H = bound_rt_ ? bound_rt_->h : bound_ds_->h;
     uint32_t gh = bound_rt_ ? bound_rt_->gh : bound_ds_->gh;
@@ -4980,6 +5055,18 @@ void VulkanBackend::SetViewportScissor(const State& s, uint32_t gw, bool pretran
         y1 = std::min(y1, HostEdge(int32_t(s.scissors[3]), sc_y, H, true));
     }
     SetScissor({x0, y0, x1, y1});
+    bound_.vp_cache_valid = true;
+    bound_.vp_rt = bound_rt_;
+    bound_.vp_ds = bound_ds_;
+    bound_.vp_gw = gw;
+    bound_.vp_aax = s.aa_x;
+    bound_.vp_aay = s.aa_y;
+    bound_.vp_x = s.viewport.x;
+    bound_.vp_y = s.viewport.y;
+    bound_.vp_w = s.viewport.w;
+    bound_.vp_h = s.viewport.h;
+    bound_.vp_sc_cnt = s.scissor_count;
+    if (s.scissor_count) std::memcpy(bound_.vp_sc, s.scissors, sizeof(bound_.vp_sc));
 }
 
 void VulkanBackend::SetBlendFactorStencilRef(const State& s, const PsoKey& k) {
@@ -5112,9 +5199,6 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     // PES 5 shadow filter (ShadowSkipped) removed for FIFA 07.
     Assembled& a = asm_;
     if (!AssembleDraw(s, prim, start, count, indices, a)) return;
-    // Court reflection toggle ("PARKE YANSIMASI") — default ON; when OFF, skip 3D stencil-masked planar
-    // reflection passes so Mali-G52 avoids clip/stencil artifacts and 2x court draw-call cost while keeping 2D HUD.
-    if (!game::Opt().court_reflection && !a.pretransformed && s.rs[kRsStencilEnable]) return;
     if (!BindTargets(s)) return;
 
     // vertex shader
@@ -5804,9 +5888,13 @@ bool VulkanBackend::CreateSurface() {
 // surface, both are made again; false while there is nothing to show on
 bool VulkanBackend::EnsureSurface() {
     if (surface_ && !surface_lost_ && host::SurfaceEpoch() == surface_epoch_) return true;
+    WaitPresentIdle();
     if (surface_) {
         Flush();
-        vkQueueWaitIdle(queue_);
+        {
+            std::lock_guard<std::mutex> qlk(queue_mtx_);
+            vkQueueWaitIdle(queue_);
+        }
         DestroySwapchainImages();
         if (swap_) vkDestroySwapchainKHR(dev_, swap_, nullptr);
         swap_ = VK_NULL_HANDLE;
@@ -5822,6 +5910,9 @@ bool VulkanBackend::EnsureSurface() {
 }
 
 void VulkanBackend::ResizeSwap() {
+    WaitPresentIdle();
+    if (pres_dirty_.exchange(false, std::memory_order_acq_rel)) swap_dirty_ = true;
+    if (pres_lost_.exchange(false, std::memory_order_acq_rel)) surface_lost_ = true;
     if (!EnsureSurface()) return;
     app::Mode px = app::WindowPixels();
     // Coming back from the background Android hands the window back at 1 px or portrait for a moment before it settles
@@ -5833,7 +5924,10 @@ void VulkanBackend::ResizeSwap() {
     bool same = px.width == bb_w_ && px.height == bb_h_ && hdr == hdr_want_ && vsync == vsync_;
     if (same && !swap_dirty_ && swap_) return;
     Flush();
-    vkQueueWaitIdle(queue_);
+    {
+        std::lock_guard<std::mutex> qlk(queue_mtx_);
+        vkQueueWaitIdle(queue_);
+    }
     hdr_want_ = hdr;
     vsync_ = vsync;
     hdr_out_ = hdr && CreateSwapchain(px.width, px.height, true);
@@ -6319,26 +6413,30 @@ void VulkanBackend::SubmitPresent(bool acquired, uint32_t bi) {
     si.signalSemaphoreCount = (acquired ? 2 : 1) - first;
     si.pSignalSemaphores = signal + first;
     auto t_sub = PerfClock::now();
-    if (timeline_) {
-        VK_CHECK(vkQueueSubmit(queue_, 1, &si, VK_NULL_HANDLE));
-    } else {
-        std::lock_guard lock(fence_lock_);
-        VK_CHECK(vkQueueSubmit(queue_, 1, &si, SubmitFence(value)));
+    {
+        std::lock_guard<std::mutex> qlk(queue_mtx_);
+        if (timeline_) {
+            VK_CHECK(vkQueueSubmit(queue_, 1, &si, VK_NULL_HANDLE));
+        } else {
+            std::lock_guard lock(fence_lock_);
+            VK_CHECK(vkQueueSubmit(queue_, 1, &si, SubmitFence(value)));
+        }
     }
     g_summary.submit_ms += PerfMs(t_sub);
     CurrentFrame().fence = fence_value_;
     if (!acquired) return;
-    VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
-    pi.waitSemaphoreCount = 1;
-    pi.pWaitSemaphores = &rendered_[bi];
-    pi.swapchainCount = 1;
-    pi.pSwapchains = &swap_;
-    pi.pImageIndices = &bi;
     auto t_pres = PerfClock::now();
-    VkResult r = vkQueuePresentKHR(queue_, &pi);
+    StartPresentWorker();
+    WaitPresentIdle();
+    {
+        std::lock_guard<std::mutex> lk(pres_mtx_);
+        pres_swap_ = swap_;
+        pres_bi_ = bi;
+        pres_sem_ = rendered_[bi];
+        pres_pending_ = true;
+    }
+    pres_cv_.notify_one();
     g_summary.present_ms += PerfMs(t_pres);
-    if (r == VK_ERROR_OUT_OF_DATE_KHR) swap_dirty_ = true;
-    if (r == VK_ERROR_SURFACE_LOST_KHR) surface_lost_ = true;
 }
 
 void VulkanBackend::Present(const Surface& front) {
@@ -6389,8 +6487,8 @@ void VulkanBackend::Present(const Surface& front) {
     frame_3d_draws_ = 0;
     frame_2d_draws_ = 0;
     frame_++;
-    // Debounced background pipeline cache persistence: save even 1-3 new mid-match/cutscene PSOs after ~3s of quiet
-    if (pipe_new_ > 0 && presents_ >= pipe_last_new_frame_ + 180) {
+    // Debounced background pipeline cache persistence: flush within ~1s so all 64 PSOs stay permanently warm
+    if (pipe_new_ > 0 && presents_ >= pipe_last_new_frame_ + 60) {
         pipe_new_ = 0;
         SavePipelineCache(true);
     }
