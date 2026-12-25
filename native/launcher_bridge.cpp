@@ -97,7 +97,9 @@ Java_com_personal_nl2005_LauncherActivity_nativeLauncherSetSettings(JNIEnv* env,
     } catch (...) {
     }
     t.insert_or_assign("render_percent", int64_t(std::clamp<jint>(v[kRenderPercent], 20, 200)));
-    t.insert_or_assign("frame_rate", int64_t(std::clamp<jint>(v[kFrameRate], 0, 1)));
+    const int fr = std::clamp<jint>(v[kFrameRate], 0, 1);
+    t.insert_or_assign("frame_rate", int64_t(fr));
+    t.insert_or_assign("fps_cap", int64_t(fr == 1 ? 60 : 30));
     t.insert_or_assign("aspect", int64_t(std::clamp<jint>(v[kAspect], 0, 3)));
     t.insert_or_assign("vsync", v[kVsync] != 0);
     const int aa = std::clamp<jint>(v[kAntiAlias], 0, 3);

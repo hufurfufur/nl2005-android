@@ -283,18 +283,72 @@ KERNEL_EXPORT(266, RtlCaptureStackBackTrace, 4) {
 }
 KERNEL_EXPORT(319, RtlWalkFrameChain, 3) { return 0; }
 
-// interlocked, fastcall
+// interlocked, fastcall (ARM64 alignment-safe: mutex+memcpy fallback for unaligned guest addresses)
 
-KERNEL_FASTCALL(53, InterlockedIncrement) { return uint32_t(__atomic_add_fetch(&G<int32_t>(ctx.ecx), 1, __ATOMIC_SEQ_CST)); }
-KERNEL_FASTCALL(52, InterlockedDecrement) { return uint32_t(__atomic_sub_fetch(&G<int32_t>(ctx.ecx), 1, __ATOMIC_SEQ_CST)); }
-KERNEL_FASTCALL(54, InterlockedExchange) { return __atomic_exchange_n(&G<uint32_t>(ctx.ecx), ctx.edx, __ATOMIC_SEQ_CST); }
-KERNEL_FASTCALL(55, InterlockedExchangeAdd) { return __atomic_fetch_add(&G<uint32_t>(ctx.ecx), ctx.edx, __ATOMIC_SEQ_CST); }
+static std::mutex g_interlocked_unaligned;
+
+static int32_t SafeAddFetch32(uint32_t va, int32_t delta) {
+    void* p = HostPtr(va);
+    if ((reinterpret_cast<uintptr_t>(p) & 3u) == 0) {
+        return __atomic_add_fetch(static_cast<int32_t*>(p), delta, __ATOMIC_SEQ_CST);
+    }
+    std::lock_guard<std::mutex> lock(g_interlocked_unaligned);
+    int32_t v = 0;
+    std::memcpy(&v, p, sizeof(v));
+    v += delta;
+    std::memcpy(p, &v, sizeof(v));
+    return v;
+}
+
+static uint32_t SafeFetchAdd32(uint32_t va, uint32_t delta) {
+    void* p = HostPtr(va);
+    if ((reinterpret_cast<uintptr_t>(p) & 3u) == 0) {
+        return __atomic_fetch_add(static_cast<uint32_t*>(p), delta, __ATOMIC_SEQ_CST);
+    }
+    std::lock_guard<std::mutex> lock(g_interlocked_unaligned);
+    uint32_t old = 0;
+    std::memcpy(&old, p, sizeof(old));
+    uint32_t next = old + delta;
+    std::memcpy(p, &next, sizeof(next));
+    return old;
+}
+
+static uint32_t SafeExchange32(uint32_t va, uint32_t val) {
+    void* p = HostPtr(va);
+    if ((reinterpret_cast<uintptr_t>(p) & 3u) == 0) {
+        return __atomic_exchange_n(static_cast<uint32_t*>(p), val, __ATOMIC_SEQ_CST);
+    }
+    std::lock_guard<std::mutex> lock(g_interlocked_unaligned);
+    uint32_t old = 0;
+    std::memcpy(&old, p, sizeof(old));
+    std::memcpy(p, &val, sizeof(val));
+    return old;
+}
+
+static uint32_t SafeCompareExchange32(uint32_t va, uint32_t expected, uint32_t desired) {
+    void* p = HostPtr(va);
+    if ((reinterpret_cast<uintptr_t>(p) & 3u) == 0) {
+        __atomic_compare_exchange_n(static_cast<uint32_t*>(p), &expected, desired, false, __ATOMIC_SEQ_CST,
+                                    __ATOMIC_SEQ_CST);
+        return expected;
+    }
+    std::lock_guard<std::mutex> lock(g_interlocked_unaligned);
+    uint32_t cur = 0;
+    std::memcpy(&cur, p, sizeof(cur));
+    if (cur == expected) std::memcpy(p, &desired, sizeof(desired));
+    return cur;
+}
+
+KERNEL_FASTCALL(53, InterlockedIncrement) { return uint32_t(SafeAddFetch32(ctx.ecx, 1)); }
+KERNEL_FASTCALL(52, InterlockedDecrement) { return uint32_t(SafeAddFetch32(ctx.ecx, -1)); }
+KERNEL_FASTCALL(54, InterlockedExchange) { return SafeExchange32(ctx.ecx, ctx.edx); }
+KERNEL_FASTCALL(55, InterlockedExchangeAdd) { return SafeFetchAdd32(ctx.ecx, ctx.edx); }
 
 // destination in ecx, exchange in edx, comparand on the stack
 static void InterlockedCompareExchangeEntry(X86Context& ctx, uint8_t*) {
     uint32_t expected = R32(ctx.esp + 4);
-    __atomic_compare_exchange_n(&G<uint32_t>(ctx.ecx), &expected, ctx.edx, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
-    Return(ctx, expected, 1);
+    uint32_t prev = SafeCompareExchange32(ctx.ecx, expected, ctx.edx);
+    Return(ctx, prev, 1);
 }
 static const bool kreg_InterlockedCompareExchange =
     (RegisterExport(51, "InterlockedCompareExchange", InterlockedCompareExchangeEntry), true);

@@ -109,7 +109,10 @@ extern "C" JNIEXPORT void JNICALL Java_com_personal_nl2005_Nl2005Activity_native
         case kControlsOpacity: o.controls_opacity = uint32_t(std::clamp<jint>(value, 20, 100)); break;
         case kCameraSensitivity: o.camera_sensitivity = uint32_t(std::clamp<jint>(value, 50, 300)); break;
         case kCameraMode: o.camera_mode = uint32_t(std::clamp<jint>(value, 0, 2)); break;
-        case kFrameRate: o.frame_rate = uint32_t(std::clamp<jint>(value, 0, 1)); break;
+        case kFrameRate:
+            o.frame_rate = uint32_t(std::clamp<jint>(value, 0, 1));
+            s.fps_cap = o.frame_rate == 1 ? 60u : 30u;
+            break;
         case kControlsScheme: o.controls_scheme = uint32_t(std::clamp<jint>(value, 0, 1)); break;
         case kControlsExtra: o.controls_extra = value != 0; break;
         case kControlsSwipeMs: o.controls_swipe_ms = uint32_t(std::clamp<jint>(value, 100, 260)); break;

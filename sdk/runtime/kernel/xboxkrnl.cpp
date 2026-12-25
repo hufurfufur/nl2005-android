@@ -136,11 +136,46 @@ KERNEL_EXPORT(291, RtlInitializeCriticalSection, 1) {
     return 0;
 }
 
+// ARM64 alignment-safe 32-bit atomic helpers:
+// x86 allows LOCK XADD / LOCK CMPXCHG on unaligned addresses (EA Sports packed structs can place
+// RTL_CRITICAL_SECTION at odd addresses like 0x81601291 -> LockCount at 0x816012A1), whereas
+// ARM64 hardware atomics (LDADDAL/LDAXR/CAS) trap with SIGBUS on any non-4-byte-aligned address.
+static std::mutex g_unaligned_atomic_lock;
+
+static int32_t AtomicAddFetch32(uint32_t va, int32_t delta) {
+    void* p = HostPtr(va);
+    if ((reinterpret_cast<uintptr_t>(p) & 3u) == 0) {
+        return __atomic_add_fetch(static_cast<int32_t*>(p), delta, __ATOMIC_SEQ_CST);
+    }
+    std::lock_guard<std::mutex> lock(g_unaligned_atomic_lock);
+    int32_t cur = 0;
+    std::memcpy(&cur, p, sizeof(cur));
+    cur += delta;
+    std::memcpy(p, &cur, sizeof(cur));
+    return cur;
+}
+
+static bool AtomicCas32(uint32_t va, int32_t& expected, int32_t desired) {
+    void* p = HostPtr(va);
+    if ((reinterpret_cast<uintptr_t>(p) & 3u) == 0) {
+        return __atomic_compare_exchange_n(static_cast<int32_t*>(p), &expected, desired, false, __ATOMIC_SEQ_CST,
+                                           __ATOMIC_SEQ_CST);
+    }
+    std::lock_guard<std::mutex> lock(g_unaligned_atomic_lock);
+    int32_t cur = 0;
+    std::memcpy(&cur, p, sizeof(cur));
+    if (cur == expected) {
+        std::memcpy(p, &desired, sizeof(desired));
+        return true;
+    }
+    expected = cur;
+    return false;
+}
+
 KERNEL_EXPORT(277, RtlEnterCriticalSection, 1) {
     uint32_t cs = a[0];
     uint32_t me = Current()->ethread;
-    auto* lock_count = reinterpret_cast<int32_t*>(HostPtr(cs + 0x10));
-    if (__atomic_add_fetch(lock_count, 1, __ATOMIC_SEQ_CST) == 0) {
+    if (AtomicAddFetch32(cs + 0x10, 1) == 0) {
         W32(cs + 0x18, me);
         W32(cs + 0x14, 1);
         return 0;
@@ -158,15 +193,14 @@ KERNEL_EXPORT(277, RtlEnterCriticalSection, 1) {
 
 KERNEL_EXPORT(294, RtlLeaveCriticalSection, 1) {
     uint32_t cs = a[0];
-    auto* lock_count = reinterpret_cast<int32_t*>(HostPtr(cs + 0x10));
     uint32_t rec = R32(cs + 0x14) - 1;
     W32(cs + 0x14, rec);
     if (rec) {
-        __atomic_sub_fetch(lock_count, 1, __ATOMIC_SEQ_CST);
+        AtomicAddFetch32(cs + 0x10, -1);
         return 0;
     }
     W32(cs + 0x18, 0);
-    if (__atomic_sub_fetch(lock_count, 1, __ATOMIC_SEQ_CST) >= 0) SetEvent(*FromPointer(cs));
+    if (AtomicAddFetch32(cs + 0x10, -1) >= 0) SetEvent(*FromPointer(cs));
     return 0;
 }
 
@@ -174,13 +208,13 @@ KERNEL_EXPORT(306, RtlTryEnterCriticalSection, 1) {
     uint32_t cs = a[0];
     uint32_t me = Current()->ethread;
     int32_t idle = -1;  // LockCount of a free section
-    if (__atomic_compare_exchange_n(reinterpret_cast<int32_t*>(HostPtr(cs + 0x10)), &idle, 0, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+    if (AtomicCas32(cs + 0x10, idle, 0)) {
         W32(cs + 0x18, me);
         W32(cs + 0x14, 1);
         return 1;
     }
     if (R32(cs + 0x18) != me) return 0;
-    __atomic_add_fetch(reinterpret_cast<int32_t*>(HostPtr(cs + 0x10)), 1, __ATOMIC_SEQ_CST);
+    AtomicAddFetch32(cs + 0x10, 1);
     W32(cs + 0x14, R32(cs + 0x14) + 1);
     return 1;
 }

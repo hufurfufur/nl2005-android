@@ -57,14 +57,14 @@ void InitFile(const std::string& path, bool append) {
 #ifndef _WIN32
         g_fd = fileno(g_file);
 #endif
-        const char* banner = "=== Spider-Man 2 Android log started ===\n";
+        const char* banner = "=== NBA Live 2005 Android log started ===\n";
         std::fwrite(banner, 1, std::strlen(banner), g_file);
         std::fflush(g_file);
     } else {
 #ifdef __ANDROID__
         char errbuf[512];
         std::snprintf(errbuf, sizeof(errbuf), "logx: failed to open %s: %s\n", g_path.c_str(), std::strerror(errno));
-        __android_log_write(ANDROID_LOG_ERROR, "sm2", errbuf);
+        __android_log_write(ANDROID_LOG_ERROR, "nl2005", errbuf);
 #endif
     }
 }

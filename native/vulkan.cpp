@@ -1500,7 +1500,7 @@ private:
     VkQueue queue_ = VK_NULL_HANDLE;
     VmaAllocator vma_ = nullptr;
     VkSurfaceKHR surface_ = VK_NULL_HANDLE;
-    uint32_t swap_interval_ = 2;  // Spider-Man 2 default: 2 vblanks (30 FPS)
+    uint32_t swap_interval_ = 1;  // NBA Live 2005 default: 1 vblank (60 FPS)
     VkSwapchainKHR swap_ = VK_NULL_HANDLE;
     VkSwapchainKHR old_swap_ = VK_NULL_HANDLE;  // the retired chain, kept over the handover so the screen does not blank
     std::vector<ImageRef> bb_;

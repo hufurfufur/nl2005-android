@@ -1,4 +1,4 @@
-// Spider-Man 2 Android on-screen touch controls native bridge.
+// NBA Live 2005 Android on-screen touch controls native bridge.
 // Left analog stick + right open-screen camera swipe + comfortable RT (AĞ/SWING) & LT (DEPAR/REFLEX) + A/B/X/Y + START/BACK.
 #include <toml++/toml.hpp>
 
@@ -67,7 +67,7 @@ std::array<float, kUnitCount> g_scale = [] {
 
 }  // namespace
 
-void Init() { LOGI("touch: Spider-Man 2 action/web-swinging touch overlay active"); }
+void Init() { LOGI("touch: NBA Live 2005 basketball touch overlay active"); }
 
 void Set(uint32_t buttons, uint32_t analog, float lx, float ly, float rx, float ry) {
     g_buttons = buttons;

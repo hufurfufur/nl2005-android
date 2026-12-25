@@ -481,7 +481,7 @@ void Pace() {
     static clock::time_point next = clock::now();
     // NBA Live 2005 targets 60 FPS natively (frame_rate 1 = 60 FPS default, frame_rate 0 = 30 FPS).
     // Clamping `next < now` guarantees clean pacing with no speed-up burst after shader/IO hitches.
-    uint32_t cap = game::Opt().frame_rate == 1 ? (Get().fps_cap ? Get().fps_cap : 60u) : 30u;
+    uint32_t cap = game::Opt().frame_rate == 1 ? 60u : 30u;
     constexpr uint32_t kRefreshMargin = 3;
     if (cap == kFpsCapRefresh) cap = RefreshRate() > kRefreshMargin ? RefreshRate() - kRefreshMargin : 60u;
     auto now = clock::now();
@@ -564,6 +564,8 @@ int main(int argc, char** argv) {
     if (!std::filesystem::exists(app::ExeDir() / app::kGame.settings, ec))
         app::WriteDefaultSettings(app::ExeDir() / app::kGame.settings);
     app::Load();
+    // Keep fps_cap synchronized with frame_rate (also fixes older Boot1 settings.toml with fps_cap=30)
+    app::Get().fps_cap = game::Opt().frame_rate == 1 ? 60u : 30u;
     if (app::kGame.init) app::kGame.init();
     app::LogSystem();
 

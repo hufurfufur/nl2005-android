@@ -21,7 +21,7 @@ struct Settings {
     DisplayMode display_mode = DisplayMode::Borderless;
     uint32_t width = 0, height = 0;  // 0 is the desktop mode
     uint32_t render_percent = 100;   // of the output height
-    uint32_t fps_cap = 30;           // 30 FPS native Xbox cadence for Spider-Man 2
+    uint32_t fps_cap = 60;           // 60 FPS native Xbox cadence for NBA Live 2005
     bool vsync = true;
     uint32_t aniso = 0;              // 0 as the game asks
     bool custom_textures = true;     // images in textures\replacement\ beside the exe replace the game's
