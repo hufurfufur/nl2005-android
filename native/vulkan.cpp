@@ -1222,7 +1222,7 @@ private:
             VkBuffer buffer = VK_NULL_HANDLE;
             uint64_t off = 0;
         };
-        VbCacheEntry vb_cache[64]{};
+        VbCacheEntry vb_cache[512]{};
         uint32_t vb_cache_gen = 1;
         bool pools_dirty = false;  // set when an Image is destroyed or overflow/cap forces a descriptor pool reset
         std::vector<VkDescriptorSet> ui_sets;  // UI textures let go of in this frame, freed once it is done
@@ -5099,12 +5099,12 @@ void VulkanBackend::DrawGeometry(const Assembled& a) {
     for (uint32_t i = 0; i < a.buffer_count; i++) {
         const VertexBuffer& b = a.buffers[i];
         bool cached = false;
-        if (raw_indexed && b.bytes >= 256 && (a.gathered[i].empty() || b.src != a.gathered[i].data())) {
+        if (raw_indexed && b.bytes >= 64 && (a.gathered[i].empty() || b.src != a.gathered[i].data())) {
             // 3-point 96B fingerprint guarantees dynamic VBs rewritten in place are never served stale
             uint64_t sig = Hash(b.src, 32, b.bytes);
             sig = Hash(b.src + (b.bytes >> 1) - 16, 32, sig);
             sig = Hash(b.src + b.bytes - 32, 32, sig);
-            uint32_t slot = uint32_t(((uintptr_t(b.src) >> 4) ^ (b.bytes >> 4)) & 63u);
+            uint32_t slot = uint32_t(((uintptr_t(b.src) >> 4) ^ (b.bytes >> 4)) & 511u);
             auto& e = f.vb_cache[slot];
             if (e.gen == f.vb_cache_gen && e.src == b.src && e.bytes == b.bytes && e.sig == sig) {
                 buffers[i] = e.buffer;

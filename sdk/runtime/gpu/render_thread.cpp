@@ -94,6 +94,20 @@ std::vector<Range> FixedRanges() {
 
 // equal bytes, 16 at a time: most of the state is compared on every draw
 bool Same(const uint8_t* a, const uint8_t* b, size_t n) {
+#if defined(__aarch64__)
+    size_t i = 0;
+    uint64_t diff = 0;
+    for (; i + 16 <= n; i += 16) {
+        uint64_t a0, a1, b0, b1;
+        std::memcpy(&a0, a + i, 8);
+        std::memcpy(&b0, b + i, 8);
+        std::memcpy(&a1, a + i + 8, 8);
+        std::memcpy(&b1, b + i + 8, 8);
+        diff |= (a0 ^ b0) | (a1 ^ b1);
+    }
+    if (diff) return false;
+    return i == n || !std::memcmp(a + i, b + i, n - i);
+#else
     size_t i = 0;
     __m128i diff = _mm_setzero_si128();
     for (; i + 16 <= n; i += 16)
@@ -101,6 +115,7 @@ bool Same(const uint8_t* a, const uint8_t* b, size_t n) {
                                                 _mm_loadu_si128(reinterpret_cast<const __m128i*>(b + i))));
     if (!_mm_testz_si128(diff, diff)) return false;
     return i == n || !std::memcmp(a + i, b + i, n - i);
+#endif
 }
 
 using Clock = std::chrono::steady_clock;
@@ -273,6 +288,7 @@ private:
     void ReadBack(uint32_t data, bool late) {
         // only surfaces the GPU wrote since the last read-back hold anything newer than guest memory
         if (!written_.erase(data)) return;
+        if (last_written_rt_ == data) last_written_rt_ = 0;
         (late ? g_perf_sync_late : g_perf_sync_block)++;
         if (diag::Perf() && logged_.insert(uint64_t(data) << 1 | (late ? 1 : 0)).second)
             LOGI("render thread: read-back of %08X for %s", data, late ? "a NOOVERWRITE lock without a finished copy" : "a lock / BlockOnResource");
@@ -300,7 +316,7 @@ private:
         const uint32_t type = kernel::R32(header) & 0x70000;  // 0 vertex, 0x10000 index, 0x30000 palette
         uint8_t now[kHeaderBytes] = {};
         std::memcpy(now, kernel::HostPtr(header), type < 0x20000 || type == 0x30000 ? 12 : kHeaderBytes);
-        Recent<HeaderCopy>& r = recent_headers_[(header >> 3) & 63];
+        Recent<HeaderCopy>& r = recent_headers_[(header >> 3) & 255];
         HeaderCopy& c = r.key == header ? *r.value : headers_[header];
         r = {header, &c};
         if (c.made && !std::memcmp(c.bytes, now, kHeaderBytes) && ring_pos_ - c.made < kHeaderRing / 2) return c.at;
@@ -394,12 +410,17 @@ private:
     // resources by guest header: the batch that last read them
     void Use(uint32_t header) {
         if (!header) return;
-        Recent<uint64_t>& r = recent_uses_[(header >> 3) & 63];
+        Recent<uint64_t>& r = recent_uses_[(header >> 3) & 255];
         if (r.key != header) r = {header, &last_use_[header]};
         *r.value = cur_->id;
     }
     void Written(const Surface& s) {
-        if (s.header) written_.insert(mem::VirtualFromPhysical(s.data));
+        if (!s.header) return;
+        const uint32_t va = mem::VirtualFromPhysical(s.data);
+        if (va != last_written_rt_) {
+            written_.insert(va);
+            last_written_rt_ = va;
+        }
     }
 
     uint64_t Submit() {
@@ -517,8 +538,9 @@ private:
         uint32_t key = 0;
         T* value = nullptr;
     };
-    std::array<Recent<HeaderCopy>, 64> recent_headers_{};
-    std::array<Recent<uint64_t>, 64> recent_uses_{};
+    std::array<Recent<HeaderCopy>, 256> recent_headers_{};
+    std::array<Recent<uint64_t>, 256> recent_uses_{};
+    uint32_t last_written_rt_ = 0;
     uint32_t ring_ = 0;
     uint64_t ring_pos_ = 0;
     Batch* cur_ = nullptr;
