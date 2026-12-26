@@ -68,6 +68,9 @@ This repo includes a ready-to-run GitHub Actions workflow ([`.github/workflows/b
 
 ## Credits & Acknowledgments
 
-- Built on the **XboxXBE-Recomp** static recompilation architecture and runtime
-- EA Sports XDK 5849 compatibility insights inspired by `NBAStreetV3-Port`
-- Powered by **SDL3**, **Vulkan Memory Allocator (VMA)**, and **toml++**
+Massive thanks and full respect to the creators and open-source projects whose work made this port possible:
+
+- **[TGP482](https://github.com/TGP482)** for **[XboxXBE-Recomp](https://github.com/TGP482/XboxXBE-Recomp)** — the Original Xbox x86 static recompiler and portable runtime SDK this port is built on.
+- **[luhaouyu](https://github.com/luhaouyu)** for **[NBAStreetV3-Port](https://github.com/luhaouyu/NBAStreetV3-Port)** — invaluable EA Sports XDK 5849 compatibility work (`D3DFMT_P8` palettes, `SetBackBufferScale`, EA audio/DSound handling, and Mali Vulkan insights) that directly helped bring NBA Live 2005 to life on Android.
+- **[datfooldive](https://github.com/datfooldive)** for the Android ARM64 host and Vulkan renderer foundation ([Black-Android](https://github.com/datfooldive/Black-Android), [DW5-Android](https://github.com/datfooldive/DW5-Android), and [The-Warriors-Android](https://github.com/datfooldive/The-Warriors-Android)).
+- Open-source libraries powering the build: **[SDL3](https://github.com/libsdl-org/SDL)**, **[glslang](https://github.com/KhronosGroup/glslang)**, **[VulkanMemoryAllocator (VMA)](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator)**, **[Dear ImGui](https://github.com/ocornut/imgui)**, and **[toml++](https://github.com/marzer/tomlplusplus)**.
