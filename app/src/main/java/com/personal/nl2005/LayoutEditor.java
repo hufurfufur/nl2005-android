@@ -13,6 +13,7 @@ class LayoutEditor {
 
     private final Nl2005Activity activity;
     private final TouchControls controls;
+    private final boolean tr;
     private View bar;
     private TextView hint;
     private Theme.Slider size;
@@ -20,6 +21,7 @@ class LayoutEditor {
     LayoutEditor(Nl2005Activity activity, TouchControls controls) {
         this.activity = activity;
         this.controls = controls;
+        this.tr = Lang.isTr(activity);
     }
 
     void show() {
@@ -31,7 +33,7 @@ class LayoutEditor {
         row.setClickable(true);
         row.setBackground(Theme.box(Theme.BG, true));
 
-        hint = Theme.text(activity, "KONTROLE DOKUN", 12.5f, Theme.DIM);
+        hint = Theme.text(activity, tr ? "KONTROLE DOKUN" : "TAP A CONTROL", 12.5f, Theme.DIM);
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(dp(170), ViewGroup.LayoutParams.WRAP_CONTENT);
         row.addView(hint, hlp);
 
@@ -53,9 +55,9 @@ class LayoutEditor {
         slp.setMargins(dp(8), 0, 0, 0);
         row.addView(size, slp);
 
-        TextView reset = Theme.chip(activity, "SIFIRLA", 12.5f);
+        TextView reset = Theme.chip(activity, tr ? "SIFIRLA" : "RESET", 12.5f);
         reset.setOnClickListener(x -> controls.resetLayout());
-        TextView done = Theme.chip(activity, "BİTTİ", 12.5f);
+        TextView done = Theme.chip(activity, tr ? "BİTTİ" : "DONE", 12.5f);
         done.setBackground(Theme.box(Theme.BUTTON_ON, false));
         done.setOnClickListener(x -> {
             controls.endEdit();
@@ -76,8 +78,9 @@ class LayoutEditor {
     }
 
     void select(int unit, int percent) {
-        if (bar == null || unit < 0 || unit >= TouchControls.NAMES.length) return;
-        hint.setText(TouchControls.NAMES[unit] + " BOYUT");
+        String[] names = tr ? TouchControls.NAMES_TR : TouchControls.NAMES_EN;
+        if (bar == null || unit < 0 || unit >= names.length) return;
+        hint.setText(names[unit] + (tr ? " BOYUT" : " SIZE"));
         hint.setTextColor(Theme.TEXT);
         int p = Math.max(kMin, Math.min(percent, kMax));
         size.setProgress((p - kMin) / kStep);

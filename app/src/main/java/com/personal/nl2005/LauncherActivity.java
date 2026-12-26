@@ -44,7 +44,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.IntConsumer;
 
 // Clean 2005 Xbox Sports Launcher for NBA Live 2005 with full-bleed arena backdrop,
-// dark translucent glass cards, thin silver borders, and subtle hardwood-orange accents.
+// dark translucent glass cards, thin silver borders, hardwood-orange accents, and EN/TR toggle (English default).
 public class LauncherActivity extends Activity {
     static final String SHARED = "NL2005";
 
@@ -52,8 +52,10 @@ public class LauncherActivity extends Activity {
     private static final int RENDER = 0, FRAME_RATE = 1, ASPECT = 2, VSYNC = 3, ANTI_ALIAS = 4, COUNT = 5;
 
     private static final String[] kFrameRate = {"30 FPS", "60 FPS"};
-    private static final String[] kAspect = {"4:3", "16:9", "Esnet", "Doldur"};
-    private static final String[] kAntiAlias = {"Kapalı", "SMAA", "2x", "4x"};
+    private static final String[] kAspectEn = {"4:3", "16:9", "Stretch", "Fill"};
+    private static final String[] kAspectTr = {"4:3", "16:9", "Esnet", "Doldur"};
+    private static final String[] kAntiAliasEn = {"Off", "SMAA", "2x", "4x"};
+    private static final String[] kAntiAliasTr = {"Kapalı", "SMAA", "2x", "4x"};
 
     // 2005 Xbox Sports translucent obsidian + silver + hardwood orange palette
     private static final int CARD_BG = 0xC80B101A;
@@ -92,6 +94,7 @@ public class LauncherActivity extends Activity {
 
     private final int[] cur = new int[COUNT];
     private boolean loading;
+    private boolean tr;
 
     private TextView badge, statusTitle, statusDetail;
     private LinearLayout statusCard, setupCard, optionsCard;
@@ -108,9 +111,14 @@ public class LauncherActivity extends Activity {
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final AtomicBoolean copying = new AtomicBoolean(false);
 
+    private String s(String en, String trStr) {
+        return tr ? trStr : en;
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        tr = Lang.isTr(this);
         setContentView(buildUi());
     }
 
@@ -190,7 +198,7 @@ public class LauncherActivity extends Activity {
         bar.setPadding(dp(18), dp(12), dp(18), dp(16));
 
         play = new TextView(this);
-        play.setText("OYNA");
+        play.setText(s("PLAY", "OYNA"));
         play.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f);
         play.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
         play.setLetterSpacing(0.18f);
@@ -207,6 +215,10 @@ public class LauncherActivity extends Activity {
     }
 
     private View header() {
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.TOP);
+
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(4), dp(8), dp(4), dp(4));
@@ -240,7 +252,40 @@ public class LauncherActivity extends Activity {
         sub.setLetterSpacing(0.22f);
         sub.setShadowLayer(4f, 0f, 1f, 0xCC000000);
         box.addView(sub);
-        return box;
+
+        topRow.addView(box, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        // Compact EN | TR language switcher (defaults to English for global release)
+        LinearLayout langBox = new LinearLayout(this);
+        langBox.setOrientation(LinearLayout.HORIZONTAL);
+        langBox.setBackground(roundStroke(PILL_BG, PILL_BORDER, dp(8)));
+        langBox.setPadding(dp(2), dp(2), dp(2), dp(2));
+        TextView enBtn = langChip("EN", !tr, () -> switchLanguage(false));
+        TextView trBtn = langChip("TR", tr, () -> switchLanguage(true));
+        langBox.addView(enBtn);
+        langBox.addView(trBtn);
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        llp.topMargin = dp(10);
+        topRow.addView(langBox, llp);
+
+        return topRow;
+    }
+
+    private TextView langChip(String code, boolean active, Runnable action) {
+        TextView t = label(code, 11f, active ? TEXT : SUB);
+        t.setTypeface(Typeface.create(Typeface.SANS_SERIF, active ? Typeface.BOLD : Typeface.NORMAL));
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(dp(9), dp(5), dp(9), dp(5));
+        t.setBackground(active ? round(ACCENT, dp(6)) : null);
+        t.setOnClickListener(x -> action.run());
+        return t;
+    }
+
+    private void switchLanguage(boolean wantTr) {
+        if (tr == wantTr) return;
+        Lang.setTr(this, wantTr);
+        recreate();
     }
 
     private void buildStatus(LinearLayout card) {
@@ -281,16 +326,20 @@ public class LauncherActivity extends Activity {
         setupCard.removeAllViews();
         setupCard.setVisibility(View.GONE);
         if (!nativeReady) {
-            setStatus(BAD, "✕", "Başlatma hatası", "Oyun kütüphanesi yüklenemedi.");
+            setStatus(BAD, "✕", s("Startup error", "Başlatma hatası"),
+                    s("Could not load native game library.", "Oyun kütüphanesi yüklenemedi."));
             enablePlay(false);
             optionsCard.setVisibility(View.GONE);
             return;
         }
         optionsCard.setVisibility(View.VISIBLE);
         if (!hasStorageAccess()) {
-            setStatus(WARN, "!", "Depolama izni gerekiyor", ALL_FILES_ACCESS
-                    ? "ISO dosyasını okumak için tüm dosyalara erişim iznini aç."
-                    : "ISO dosyasını okumak için depolama izni gerekiyor.");
+            setStatus(WARN, "!", s("Storage permission required", "Depolama izni gerekiyor"),
+                    ALL_FILES_ACCESS
+                            ? s("Grant All Files Access to read your NBA Live 2005 ISO.",
+                                "ISO dosyasını okumak için tüm dosyalara erişim iznini aç.")
+                            : s("Grant storage permission to read your NBA Live 2005 ISO.",
+                                "ISO dosyasını okumak için depolama izni gerekiyor."));
             setupAccess();
             enablePlay(false);
             loadOptions();
@@ -303,16 +352,20 @@ public class LauncherActivity extends Activity {
         switch (probe) {
             case EXTRACTED:
             case ISO:
-                setStatus(OK_GREEN, "✓", "Hazır", shortPath(path));
+                setStatus(OK_GREEN, "✓", s("Ready", "Hazır"), shortPath(path));
                 enablePlay(true);
                 break;
             case WRONG_RELEASE:
-                setStatus(BAD, "✕", "Farklı sürüm", shortPath(path) + " NBA Live 2005 (USA) ile uyuşmuyor.");
+                setStatus(BAD, "✕", s("Unsupported release", "Farklı sürüm"),
+                        shortPath(path) + s(" does not match NBA Live 2005 (USA).",
+                                " NBA Live 2005 (USA) ile uyuşmuyor."));
                 setupFindGame();
                 enablePlay(false);
                 break;
             default:
-                setStatus(WARN, "!", "ISO bulunamadı", "/NL2005/ klasörüne NBA Live 2005 (USA) .iso koyun.");
+                setStatus(WARN, "!", s("Game ISO not found", "ISO bulunamadı"),
+                        s("Place your NBA Live 2005 (USA) .iso inside /NL2005/.",
+                          "/NL2005/ klasörüne NBA Live 2005 (USA) .iso koyun."));
                 setupFindGame();
                 enablePlay(false);
                 break;
@@ -327,7 +380,7 @@ public class LauncherActivity extends Activity {
 
     private void setupAccess() {
         setupCard.setVisibility(View.VISIBLE);
-        setupCard.addView(filled("Depolama İzni Ver", this::openAccessSettings));
+        setupCard.addView(filled(s("Grant Storage Access", "Depolama İzni Ver"), this::openAccessSettings));
     }
 
     private void setupFindGame() {
@@ -359,8 +412,8 @@ public class LauncherActivity extends Activity {
         LinearLayout.LayoutParams a = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         a.setMarginEnd(dp(8));
         LinearLayout.LayoutParams b = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        row.addView(filled("ISO Seç", this::pickIso), a);
-        row.addView(outlined("Yeniden Tara", this::refresh), b);
+        row.addView(filled(s("Select ISO", "ISO Seç"), this::pickIso), a);
+        row.addView(outlined(s("Rescan", "Yeniden Tara"), this::refresh), b);
         setupCard.addView(row);
     }
 
@@ -381,13 +434,13 @@ public class LauncherActivity extends Activity {
     }
 
     private void buildOptions(LinearLayout card) {
-        card.addView(sectionTitle("HIZLI AYARLAR"));
+        card.addView(sectionTitle(s("QUICK SETTINGS", "HIZLI AYARLAR")));
 
         LinearLayout resHead = new LinearLayout(this);
         resHead.setOrientation(LinearLayout.HORIZONTAL);
         resHead.setGravity(Gravity.CENTER_VERTICAL);
         resHead.setPadding(0, dp(2), 0, dp(4));
-        resHead.addView(label("Çözünürlük", 13, SUB),
+        resHead.addView(label(s("Resolution", "Çözünürlük"), 13, SUB),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         resValue = label(formatRes(pctForHeight(720)), 13.5f, ACCENT);
         resValue.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
@@ -433,16 +486,16 @@ public class LauncherActivity extends Activity {
         presets.addView(outlined("810p", () -> applyRes(pct810)), p3);
         card.addView(presets);
 
-        card.addView(optionLabel("Kare Hızı"));
+        card.addView(optionLabel(s("Frame Rate", "Kare Hızı")));
         frameRate = new Segmented(kFrameRate, i -> setOption(FRAME_RATE, i));
         card.addView(frameRate.view);
 
-        card.addView(optionLabel("En-Boy Oranı"));
-        aspect = new Segmented(kAspect, i -> setOption(ASPECT, i));
+        card.addView(optionLabel(s("Aspect Ratio", "En-Boy Oranı")));
+        aspect = new Segmented(tr ? kAspectTr : kAspectEn, i -> setOption(ASPECT, i));
         card.addView(aspect.view);
 
-        card.addView(optionLabel("Kenar Yumuşatma"));
-        antiAlias = new Segmented(kAntiAlias, i -> setOption(ANTI_ALIAS, i));
+        card.addView(optionLabel(s("Anti-Aliasing", "Kenar Yumuşatma")));
+        antiAlias = new Segmented(tr ? kAntiAliasTr : kAntiAliasEn, i -> setOption(ANTI_ALIAS, i));
         card.addView(antiAlias.view);
 
         LinearLayout vs = new LinearLayout(this);
@@ -539,7 +592,7 @@ public class LauncherActivity extends Activity {
         try {
             startActivityForResult(i, PICK_ISO);
         } catch (ActivityNotFoundException e) {
-            Toast.makeText(this, "Dosya seçici bulunamadı.", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, s("No file picker found.", "Dosya seçici bulunamadı."), Toast.LENGTH_LONG).show();
         }
     }
 
@@ -559,7 +612,7 @@ public class LauncherActivity extends Activity {
         File part = new File(dir, name + ".part");
         progressRow.setVisibility(View.VISIBLE);
         progressBar.setIndeterminate(total <= 0);
-        progressText.setText("Kopyalanıyor: " + name);
+        progressText.setText(s("Copying: ", "Kopyalanıyor: ") + name);
         enablePlay(false);
 
         final String finalName = name;
@@ -591,7 +644,7 @@ public class LauncherActivity extends Activity {
             copying.set(false);
             final boolean success = ok;
             runOnUiThread(() -> {
-                if (!success) Toast.makeText(this, "Kopyalama başarısız.", Toast.LENGTH_LONG).show();
+                if (!success) Toast.makeText(this, s("Copy failed.", "Kopyalama başarısız."), Toast.LENGTH_LONG).show();
                 refresh();
             });
         });

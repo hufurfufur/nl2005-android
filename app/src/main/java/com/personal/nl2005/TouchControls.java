@@ -29,11 +29,17 @@ class TouchControls extends View {
 
     static final int STICK = 0, A = 1, B = 2, X = 3, Y = 4, DPAD = 5, START = 6, BACK = 7, LT = 8, RT = 9, L3 = 10,
             R3 = 11, GEAR = 12, WHITE = 13, BLACK = 14, RSTICK = 15, UNITS = 16;
-    static final String[] NAMES = {
+    static final String[] NAMES_EN = {
+            "LEFT STICK", "PASS (A)", "SHOOT (B)", "DUNK (X)", "BLOCK (Y)",
+            "D-PAD", "START", "TIMEOUT", "POST (LT)", "TURBO (RT)", "L3", "R3", "SETTINGS",
+            "WHITE", "BLACK", "FREESTYLE (R-STICK)"
+    };
+    static final String[] NAMES_TR = {
             "SOL ANALOG", "PAS (A)", "ŞUT (B)", "SMAÇ (X)", "BLOK (Y)",
             "D-PAD", "START", "MOLA", "POST (LT)", "TURBO (RT)", "L3", "R3", "AYARLAR",
             "WHITE", "BLACK", "ÇALIM (SAĞ ANALOG)"
     };
+    static final String[] NAMES = NAMES_EN;
 
     // Xbox input::Pad bitmasks
     private static final int BIT_DPAD_UP = 1 << 0, BIT_DPAD_DOWN = 1 << 1,
@@ -77,6 +83,7 @@ class TouchControls extends View {
     private static final int COL_WHITE = 0xFFF2F5FA;
 
     private final Nl2005Activity activity;
+    private final boolean tr;
     private final float[] ux = new float[UNITS], uy = new float[UNITS], scale = new float[UNITS];
 
     private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -165,6 +172,7 @@ class TouchControls extends View {
     TouchControls(Nl2005Activity activity) {
         super(activity);
         this.activity = activity;
+        this.tr = Lang.isTr(activity);
         fillPaint.setStyle(Paint.Style.FILL);
         strokePaint.setStyle(Paint.Style.STROKE);
         textPaint.setTextAlign(Paint.Align.CENTER);
@@ -668,12 +676,12 @@ class TouchControls extends View {
         drawPill(c, rGear, "⚙", null, COL_RIM, false, alphaScale * 0.85f, u * 0.032f);
         if (pad) return;
 
-        // Top START & MOLA
+        // Top START & TIMEOUT / MOLA
         drawPill(c, rStart, "START", null, COL_RIM, isRoleHeld(ROLE_START), alphaScale * 0.78f, u * 0.021f);
-        drawPill(c, rBack, "MOLA", null, COL_RIM, isRoleHeld(ROLE_BACK), alphaScale * 0.78f, u * 0.021f);
+        drawPill(c, rBack, tr ? "MOLA" : "TIMEOUT", null, COL_RIM, isRoleHeld(ROLE_BACK), alphaScale * 0.78f, u * 0.020f);
 
-        // Top-right subtle "TAKTİK" toggle + pop-out translucent D-Pad
-        drawPill(c, rTactics, "TAKTİK", null, tacticsOpen ? COL_ACCENT : COL_RIM,
+        // Top-right subtle "PLAYS" / "TAKTİK" toggle + pop-out translucent D-Pad
+        drawPill(c, rTactics, tr ? "TAKTİK" : "PLAYS", null, tacticsOpen ? COL_ACCENT : COL_RIM,
                 tacticsOpen, alphaScale * (tacticsOpen ? 0.86f : 0.70f), u * 0.020f);
         if (tacticsOpen) {
             drawTacticsDpad(c, alphaScale, u);
@@ -683,17 +691,17 @@ class TouchControls extends View {
         drawStick(c, alphaScale, u);
         drawPill(c, rLT, "POST", "LT", COL_RIM, isRoleHeld(ROLE_LT), alphaScale * 0.85f, u * 0.021f);
 
-        // Right TURBO (RT) + subtle mini "ÇALIM" Right Stick ring
+        // Right TURBO (RT) + subtle mini "FREESTYLE" / "ÇALIM" Right Stick ring
         drawPill(c, rRT, "TURBO", "RT", COL_ACCENT, isRoleHeld(ROLE_RT), alphaScale * 0.90f, u * 0.022f);
         drawCalimRing(c, alphaScale, u);
 
         // Minimalist A/B/X/Y basketball diamond
         boolean alleyActive = isRoleHeld(ROLE_ALLEY);
-        drawActionBtn(c, rA, "A", "PAS", COL_GREEN, isRoleHeld(ROLE_A), alphaScale, u);
-        drawActionBtn(c, rB, alleyActive ? "↑" : "B", alleyActive ? "ALLEY" : "ŞUT",
+        drawActionBtn(c, rA, "A", tr ? "PAS" : "PASS", COL_GREEN, isRoleHeld(ROLE_A), alphaScale, u);
+        drawActionBtn(c, rB, alleyActive ? "↑" : "B", alleyActive ? "ALLEY" : (tr ? "ŞUT" : "SHOOT"),
                 alleyActive ? COL_WHITE : COL_ACCENT, isRoleHeld(ROLE_B) || alleyActive || bPulseActive, alphaScale, u);
-        drawActionBtn(c, rX, "X", "SMAÇ", COL_BLUE, isRoleHeld(ROLE_X), alphaScale, u);
-        drawActionBtn(c, rY, "Y", "BLOK", COL_AMBER, isRoleHeld(ROLE_Y), alphaScale, u);
+        drawActionBtn(c, rX, "X", tr ? "SMAÇ" : "DUNK", COL_BLUE, isRoleHeld(ROLE_X), alphaScale, u);
+        drawActionBtn(c, rY, "Y", tr ? "BLOK" : "BLOCK", COL_AMBER, isRoleHeld(ROLE_Y), alphaScale, u);
 
         // Subtle upward chevron hint above B (and crisp "ALLEY-OOP" glow while swiped up)
         if (alleyActive) {
@@ -773,10 +781,10 @@ class TouchControls extends View {
 
         // Subtle label when idle
         if (!active) {
-            subPaint.setTextSize(rad * 0.28f);
+            subPaint.setTextSize(rad * (tr ? 0.28f : 0.21f));
             subPaint.setColor(withAlpha(COL_WHITE, 0.42f * alpha));
             float ty = cy - (subPaint.descent() + subPaint.ascent()) * 0.5f;
-            c.drawText("ÇALIM", cx, ty, subPaint);
+            c.drawText(tr ? "ÇALIM" : "FREESTYLE", cx, ty, subPaint);
         }
 
         // Movable knob dot

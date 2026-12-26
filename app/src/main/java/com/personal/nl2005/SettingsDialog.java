@@ -14,7 +14,7 @@ import android.widget.TextView;
 
 import java.util.Locale;
 
-// Clean NBA Live 2005 in-game Settings dialog (only working, basketball-relevant options).
+// Clean NBA Live 2005 in-game Settings dialog (English default, Turkish when selected in Launcher).
 class SettingsDialog extends Dialog {
 
     static final int RESOLUTION = 0, ANTI_ALIAS = 1, ANISO = 2, VSYNC = 3, FRAME_SKIP = 4, ASPECT = 5, FPS = 6,
@@ -24,13 +24,18 @@ class SettingsDialog extends Dialog {
     private static final int BG = Theme.BG, TITLE = Theme.TITLE, TEXT = Theme.TEXT,
             DIM = Theme.DIM, FRAME = Theme.FRAME, BUTTON = Theme.BUTTON, BUTTON_ON = Theme.BUTTON_ON;
 
-    private static final String[] kAntiAlias = {"KAPALI", "SMAA", "MSAA 2X", "MSAA 4X"};
-    private static final String[] kAniso = {"VARSAYILAN", "2X", "4X", "8X", "16X"};
+    private static final String[] kAntiAliasEn = {"OFF", "SMAA", "MSAA 2X", "MSAA 4X"};
+    private static final String[] kAntiAliasTr = {"KAPALI", "SMAA", "MSAA 2X", "MSAA 4X"};
+    private static final String[] kAnisoEn = {"DEFAULT", "2X", "4X", "8X", "16X"};
+    private static final String[] kAnisoTr = {"VARSAYILAN", "2X", "4X", "8X", "16X"};
     private static final int[] kAnisoValues = {0, 2, 4, 8, 16};
-    private static final String[] kAspect = {"4:3 ORİJİNAL", "16:9 GENİŞ", "ESNET", "DOLDUR"};
+    private static final String[] kAspectEn = {"4:3 ORIGINAL", "16:9 WIDE", "STRETCH", "FILL"};
+    private static final String[] kAspectTr = {"4:3 ORİJİNAL", "16:9 GENİŞ", "ESNET", "DOLDUR"};
     private static final String[] kFrameRate = {"30 FPS", "60 FPS"};
 
     private final Nl2005Activity activity;
+    private final boolean tr;
+    private final String[] kAntiAlias, kAniso, kAspect;
     private final int[] v = new int[COUNT];
     private final Theme.Slider[] bars = new Theme.Slider[COUNT];
     private boolean loading;
@@ -42,9 +47,17 @@ class SettingsDialog extends Dialog {
     private TextView antiAliasText, anisoText, aspectText, frameRateText;
     private TextView vsync, frameSkip, fps, hdr;
 
+    private String s(String en, String trStr) {
+        return tr ? trStr : en;
+    }
+
     SettingsDialog(Nl2005Activity activity) {
         super(activity);
         this.activity = activity;
+        this.tr = Lang.isTr(activity);
+        this.kAntiAlias = tr ? kAntiAliasTr : kAntiAliasEn;
+        this.kAniso = tr ? kAnisoTr : kAnisoEn;
+        this.kAspect = tr ? kAspectTr : kAspectEn;
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         setCanceledOnTouchOutside(true);
 
@@ -61,7 +74,7 @@ class SettingsDialog extends Dialog {
         frame.setBackground(box(BG, true));
         frame.setPadding(1, 1, 1, 1);
 
-        TextView title = text("NBA LIVE 2005 — AYARLAR", 13.5f, TEXT);
+        TextView title = text(s("NBA LIVE 2005 — SETTINGS", "NBA LIVE 2005 — AYARLAR"), 13.5f, TEXT);
         title.setBackgroundColor(TITLE);
         title.setPadding(dp(10), dp(6), dp(10), dp(6));
         frame.addView(title);
@@ -74,7 +87,9 @@ class SettingsDialog extends Dialog {
         LinearLayout bar = new LinearLayout(activity);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setPadding(0, dp(2), 0, dp(4));
-        String[] names = {"GRAFİK", "PERFORMANS", "EKRAN", "KONTROL"};
+        String[] names = tr
+                ? new String[] {"GRAFİK", "PERFORMANS", "EKRAN", "KONTROL"}
+                : new String[] {"GRAPHICS", "PERFORMANCE", "DISPLAY", "CONTROLS"};
         for (int i = 0; i < names.length; i++) {
             final int at = i;
             tabs[i] = chip(names[i], 12);
@@ -129,32 +144,35 @@ class SettingsDialog extends Dialog {
     }
 
     private void graphics(LinearLayout box) {
-        slider(box, "ÇÖZÜNÜRLÜK ÖLÇEĞİ", RESOLUTION, 50, 125, 1);
-        slider(box, "KESKİNLİK (FSR)", SHARPNESS, 0, 100, 5);
-        antiAliasText = stepper(box, "KENAR YUMUŞATMA", kAntiAlias, ANTI_ALIAS);
-        anisoText = stepper(box, "ANİZOTROPİK FİLTRE", kAniso, ANISO);
+        slider(box, s("RESOLUTION SCALE", "ÇÖZÜNÜRLÜK ÖLÇEĞİ"), RESOLUTION, 50, 125, 1);
+        slider(box, s("SHARPNESS (FSR)", "KESKİNLİK (FSR)"), SHARPNESS, 0, 100, 5);
+        antiAliasText = stepper(box, s("ANTI-ALIASING", "KENAR YUMUŞATMA"), kAntiAlias, ANTI_ALIAS);
+        anisoText = stepper(box, s("ANISOTROPIC FILTER", "ANİZOTROPİK FİLTRE"), kAniso, ANISO);
     }
 
     private void performance(LinearLayout box) {
-        frameRateText = stepper(box, "KARE HIZI", kFrameRate, FRAME_RATE);
+        frameRateText = stepper(box, s("FRAME RATE", "KARE HIZI"), kFrameRate, FRAME_RATE);
         vsync = toggle(box, "VSYNC", VSYNC);
         frameSkip = toggle(box, "FRAME SKIP", FRAME_SKIP);
     }
 
     private void display(LinearLayout box) {
-        aspectText = stepper(box, "EN-BOY ORANI", kAspect, ASPECT);
-        fps = toggle(box, "FPS SAYACI", FPS);
+        aspectText = stepper(box, s("ASPECT RATIO", "EN-BOY ORANI"), kAspect, ASPECT);
+        fps = toggle(box, s("FPS COUNTER", "FPS SAYACI"), FPS);
         hdr = toggle(box, "HDR", HDR);
     }
 
     private void controls(LinearLayout box) {
-        slider(box, "BUTON SAYDAMLIĞI", OPACITY, 20, 100, 1);
+        slider(box, s("BUTTON OPACITY", "BUTON SAYDAMLIĞI"), OPACITY, 20, 100, 1);
 
-        TextView hint = text("B: Şut (basılı tutup tepede bırak) • X: Smaç / Top Çal • A: Pas / Değiş • Y: Blok / Ribaund • ÇALIM: Freestyle (Sağ Analog) • RT: Turbo • LT: Post", 11.5f, DIM);
+        TextView hint = text(s(
+                "B: Shoot (hold & release at peak • swipe ↑ for Alley-Oop) • X: Dunk / Steal • A: Pass / Switch • Y: Block / Rebound • FREESTYLE: Right Stick • PLAYS: Pop-out D-Pad • RT: Turbo • LT: Post",
+                "B: Şut (basılı tutup tepede bırak • ↑ kaydır Alley-Oop) • X: Smaç / Top Çal • A: Pas / Değiş • Y: Blok / Ribaund • ÇALIM: Sağ Analog • TAKTİK: Açılır D-Pad • RT: Turbo • LT: Post"),
+                11.5f, DIM);
         hint.setPadding(0, dp(6), 0, dp(6));
         box.addView(hint);
 
-        TextView edit = chip("KONTROL BOYUTUNU DÜZENLE", 12.5f);
+        TextView edit = chip(s("EDIT CONTROL SIZE", "KONTROL BOYUTUNU DÜZENLE"), 12.5f);
         edit.setPadding(0, dp(8), 0, dp(8));
         edit.setOnClickListener(x -> {
             activity.beginLayoutEdit();
@@ -257,7 +275,7 @@ class SettingsDialog extends Dialog {
         row.setPadding(0, dp(3), 0, dp(3));
         row.addView(text(label, 12.5f, TEXT), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView sw = chip("KAPALI", 12);
+        TextView sw = chip(s("OFF", "KAPALI"), 12);
         sw.setOnClickListener(x -> {
             v[key] = v[key] == 0 ? 1 : 0;
             Nl2005Activity.nativeSettingsSet(key, v[key], true);
@@ -270,7 +288,7 @@ class SettingsDialog extends Dialog {
     }
 
     private void setSwitch(TextView sw, boolean on) {
-        sw.setText(on ? "AÇIK" : "KAPALI");
+        sw.setText(on ? s("ON", "AÇIK") : s("OFF", "KAPALI"));
         sw.setBackground(box(on ? BUTTON_ON : BUTTON, false));
     }
 
@@ -279,13 +297,13 @@ class SettingsDialog extends Dialog {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setPadding(0, dp(4), 0, 0);
 
-        TextView def = chip("VARSAYILAN", 12.5f);
+        TextView def = chip(s("DEFAULTS", "VARSAYILAN"), 12.5f);
         def.setOnClickListener(x -> {
             Nl2005Activity.nativeSettingsDefaults();
             activity.settingsChanged();
             reload();
         });
-        TextView close = chip("KAPAT", 12.5f);
+        TextView close = chip(s("CLOSE", "KAPAT"), 12.5f);
         close.setBackground(box(BUTTON_ON, false));
         close.setOnClickListener(x -> dismiss());
 
