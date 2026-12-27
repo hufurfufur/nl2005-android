@@ -126,8 +126,8 @@ jobs:
             rm -f /tmp/nl2005-release.jks
             "$APKSIGNER" verify --verbose "$APK_DIR/app-release.apk" 2>&1 | tee ci-logs/apk_sign.log
           fi
-          cp "$APK_DIR/app-release.apk" "$APK_DIR/NBALive05-Android-v1.0.apk"
-          ls -lh "$APK_DIR/NBALive05-Android-v1.0.apk"
+          cp "$APK_DIR/app-release.apk" "$APK_DIR/NBALive05-Android-v1.1.apk"
+          ls -lh "$APK_DIR/NBALive05-Android-v1.1.apk"
 
       - name: Upload build logs
         if: always()
@@ -142,5 +142,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: nl2005-android-apk
-          path: app/build/outputs/apk/release/NBALive05-Android-v1.0.apk
+          path: app/build/outputs/apk/release/NBALive05-Android-v1.1.apk
           if-no-files-found: error

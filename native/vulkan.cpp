@@ -940,10 +940,11 @@ struct Target {
     float range = 1;  // colour held divided by it
 };
 
-// MemSig hashes a surface up to kSigWholeMax bytes whole, a bigger one as evenly spaced samples
-constexpr uint32_t kSigWholeMax = 65536;
-constexpr uint32_t kSigSamples = 64;
-constexpr uint32_t kSigSampleBytes = 64;
+// MemSig hashes a small surface up to kSigWholeMax bytes whole, a bigger one as 16 evenly spaced 32B stripes
+// (eliminates ~10 MB/frame of cold DRAM hashing & L2 thrashing on Mali/Cortex-A75 while catching dynamic textures/FMVs)
+constexpr uint32_t kSigWholeMax = 4096;
+constexpr uint32_t kSigSamples = 16;
+constexpr uint32_t kSigSampleBytes = 32;
 
 uint64_t MemSig(uint32_t data, uint32_t total) {
     const uint8_t* p = static_cast<const uint8_t*>(kernel::HostPtr(data));
@@ -1037,7 +1038,9 @@ struct Tex {
     uint64_t frame = 0;
     uint64_t used_frame = 0;  // presents_ + 1 when sampled by a draw this frame
     uint64_t palette = 0;     // hash of the colours a P8 texture was decoded with
-    uint32_t epoch = 0;    // g_texture_epoch at the last check
+    uint64_t dirty_epoch = 0; // per-page DirtyEpoch(d.data) at the last check
+    uint32_t epoch = 0;       // g_texture_epoch at the last check
+    uint32_t stable_frames = 0; // consecutive frames with unchanged sig/epoch/palette (staggers static checks)
     bool gen_mips = false;  // the title gave one level, the rest are made from it (anisotropic filtering)
     Host decode = Host::None;  // DXT decoded on the CPU into a BGRA image: the GPU has no BC textures
 };
@@ -1636,6 +1639,11 @@ private:
         uint8_t flags = 0;
         Tex* tx = nullptr;
     } last_guest_tex_[4]{};
+    struct TexFastEntry {
+        uint64_t gen = 0;
+        uint64_t key = 0;
+        Tex* tx = nullptr;
+    } tex_fast_[512]{};
     uint64_t tex_cache_gen_ = 1;
     std::unordered_map<uint64_t, VkSampler> samplers_;
     std::unordered_map<uint64_t, Target> targets_;
@@ -4127,16 +4135,17 @@ void VulkanBackend::GenerateMips(Image& img) {
     }
 }
 
-// a P8 texture's palette: its colours, their address (part of the texture's key) and their hash, all 0 without one
+// a P8 texture's palette: pointer into static cache, address (part of texture key), and hash (zero stack zeroing!)
 struct StagePalette {
-    uint32_t colours[256] = {};
+    const uint32_t* colours = nullptr;
     uint32_t va = 0;
     uint64_t hash = 0;
 };
 
-// a P8 texture is decoded with the stage's palette: 256 colours, fewer by the size code in the top two bits
-// Small MRU cache avoids copying and hashing 1 KB on every P8 draw when palette memory hasn't changed.
-void ReadStagePalette(const State& s, int stage, const TextureDesc& d, StagePalette& palette) {
+// a P8 texture is decoded with the stage's palette: 256 colours, fewer by the size code in the top two bits.
+// 128-slot direct-mapped cache verified once per frame per palette VA: eliminates 8-slot thrashing and 1 KB stack
+// zeroing/memcpy on every draw.
+void ReadStagePalette(const State& s, int stage, const TextureDesc& d, uint64_t cur_frame, StagePalette& palette) {
     constexpr uint32_t kFmtP8 = 0x0B;          // D3DFMT_P8
     constexpr uint32_t kPaletteCommon = 0;     // D3DPalette: Common, its top two bits the size code
     constexpr uint32_t kPaletteData = 4;       // D3DPalette: Data, physical address of the colours
@@ -4147,29 +4156,35 @@ void ReadStagePalette(const State& s, int stage, const TextureDesc& d, StagePale
     uint32_t size_code = kernel::R32(header + kPaletteCommon) >> kPaletteSizeShift;
     struct PalCache {
         uint32_t va = 0, size_code = 0;
+        uint64_t checked_frame = 0;
         uint64_t hash = 0;
         uint32_t colours[256] = {};
     };
-    static PalCache cache[8];
-    static uint32_t next_slot = 0;
-    // The title rewrites palettes in place (colour cycling, fades) without a lock the epochs would see, so the
-    // cache is checked against the live colours, never against a lock counter: 1 KB compared, hashed only on a change
-    const size_t bytes = (std::size(palette.colours) >> size_code) * sizeof(uint32_t);
-    const void* live = kernel::HostPtr(palette.va);
-    for (auto& e : cache) {
-        if (e.va == palette.va && e.size_code == size_code && !std::memcmp(e.colours, live, bytes)) {
-            palette.hash = e.hash;
-            std::memcpy(palette.colours, e.colours, sizeof(palette.colours));
-            return;
-        }
+    static PalCache cache[128];
+    const uint32_t slot = (palette.va >> 5) & 127u;
+    PalCache& e = cache[slot];
+    if (e.va == palette.va && e.size_code == size_code && e.checked_frame == cur_frame) {
+        palette.hash = e.hash;
+        palette.colours = e.colours;
+        return;
     }
-    std::memcpy(palette.colours, live, bytes);
-    palette.hash = Hash(palette.colours, sizeof(palette.colours));
-    PalCache& dst = cache[next_slot++ & 7];
-    dst.va = palette.va;
-    dst.size_code = size_code;
-    dst.hash = palette.hash;
-    std::memcpy(dst.colours, palette.colours, sizeof(palette.colours));
+    const size_t bytes = (256u >> size_code) * sizeof(uint32_t);
+    const void* live = kernel::HostPtr(palette.va);
+    if (e.va == palette.va && e.size_code == size_code && !std::memcmp(e.colours, live, bytes)) {
+        e.checked_frame = cur_frame;
+        palette.hash = e.hash;
+        palette.colours = e.colours;
+        return;
+    }
+    std::memcpy(e.colours, live, bytes);
+    if (bytes < sizeof(e.colours))
+        std::memset(reinterpret_cast<uint8_t*>(e.colours) + bytes, 0, sizeof(e.colours) - bytes);
+    e.va = palette.va;
+    e.size_code = size_code;
+    e.checked_frame = cur_frame;
+    e.hash = Hash(e.colours, sizeof(e.colours));
+    palette.hash = e.hash;
+    palette.colours = e.colours;
 }
 
 // a texture in guest memory: made again when its layout changed, uploaded again when its bytes did
@@ -4194,34 +4209,56 @@ Image* VulkanBackend::BindGuestTexture(const State& s, int stage, const TextureD
         return tx.res.get();
     }
     StagePalette palette;
-    ReadStagePalette(s, stage, d, palette);
+    ReadStagePalette(s, stage, d, cur_frame, palette);
     const uint64_t key = uint64_t(palette.va) << 32 | d.data;
-    Tex& tx = textures_[key];
-    uint32_t total = TotalSize(d);
+    const uint32_t tslot = uint32_t(((key >> 5) ^ (key >> 37)) & 511u);
+    TexFastEntry& tfe = tex_fast_[tslot];
+    Tex* txp = (tfe.tx && tfe.gen == tex_cache_gen_ && tfe.key == key) ? tfe.tx : nullptr;
+    if (!txp) {
+        txp = &textures_[key];
+        tfe = {tex_cache_gen_, key, txp};
+    }
+    Tex& tx = *txp;
     bool same = SameTexture(tx, d);
-    if (!same && !CreateTexture(tx, d, fi, key)) return nullptr;
-    // cheap change check once per frame: lock epochs plus a sample of the bytes
+    if (!same) {
+        if (!CreateTexture(tx, d, fi, key)) return nullptr;
+        tfe = {tex_cache_gen_, key, &tx};
+    }
+    // Smart static-texture cadence: always verify immediately on lock/epoch/palette/format changes or during the first
+    // 8 frames of a texture's life (catches FMVs, animated scoreboards, menus); once proven static, re-hash only 1/32
+    // of static textures per frame (staggered) to avoid ~10 MB/frame of cold DRAM L2 thrashing.
     if (tx.frame != cur_frame || !same || tx.palette != palette.hash || tx.epoch != epoch) {
+        const uint64_t de = DirtyEpoch(d.data);
+        const bool must_check = !same || tx.palette != palette.hash || tx.epoch != epoch ||
+                                de != tx.dirty_epoch || tx.stable_frames < 8 ||
+                                (((uint32_t(key >> 6) + uint32_t(cur_frame)) & 31u) == 0);
         tx.frame = cur_frame;
-        tx.epoch = epoch;
-        tx.palette = palette.hash;
-        const uint8_t* p = static_cast<const uint8_t*>(kernel::HostPtr(d.data));
-        const bool want_perf = diag::Perf();
-        auto perf_t = want_perf ? PerfClock::now() : PerfClock::time_point{};
-        uint64_t sig = MemSig(d.data, total) ^ DirtyEpoch(d.data) ^ palette.hash;
-        if (want_perf) g_perf.sig += PerfMs(perf_t);
-        if (sig != tx.sig || !same) {
-            PerfScope perf_up{g_perf.texup};
-            PerfScope perf_up_s{g_summary.tex_up_ms};
-            g_perf.texups++;
-            g_perf.texup_bytes += total;
-            tx.sig = sig;
-            // If this texture has NOT yet been sampled by any draw in the current frame, upload it on f.pre
-            // ahead of cl_ so dynamic updates (.vp6 video, menus, HUD) never shatter the active Mali TBDR render pass.
-            if (!same || tx.used_frame != cur_frame)
-                UploadNewTexture(tx, d, p, palette.va ? palette.colours : nullptr);
-            else
-                UploadTexture(tx, d, p, palette.va ? palette.colours : nullptr);
+        if (must_check) {
+            tx.epoch = epoch;
+            tx.palette = palette.hash;
+            tx.dirty_epoch = de;
+            const uint32_t total = TotalSize(d);
+            const bool want_perf = diag::Perf();
+            auto perf_t = want_perf ? PerfClock::now() : PerfClock::time_point{};
+            uint64_t sig = MemSig(d.data, total) ^ de ^ palette.hash;
+            if (want_perf) g_perf.sig += PerfMs(perf_t);
+            if (sig != tx.sig || !same) {
+                PerfScope perf_up{g_perf.texup};
+                PerfScope perf_up_s{g_summary.tex_up_ms};
+                g_perf.texups++;
+                g_perf.texup_bytes += total;
+                tx.sig = sig;
+                tx.stable_frames = 0;
+                const uint8_t* p = static_cast<const uint8_t*>(kernel::HostPtr(d.data));
+                // If this texture has NOT yet been sampled by any draw in the current frame, upload it on f.pre
+                // ahead of cl_ so dynamic updates (.vp6 video, menus, HUD) never shatter the active Mali TBDR render pass.
+                if (!same || tx.used_frame != cur_frame)
+                    UploadNewTexture(tx, d, p, palette.va ? palette.colours : nullptr);
+                else
+                    UploadTexture(tx, d, p, palette.va ? palette.colours : nullptr);
+            } else if (tx.stable_frames < 16) {
+                tx.stable_frames++;
+            }
         }
     }
     tx.used_frame = cur_frame;
